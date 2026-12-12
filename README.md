@@ -2,7 +2,7 @@
 
 ![Zigbee Control Center](https://raw.githubusercontent.com/GiorgioRoma/zigbee-control-center/v0.10.27/custom_components/zigbee_control_center/brand/icon.png)
 
-Custom integration for Home Assistant — Shared UI 3.1.0 RC. Version 0.10.30.
+Custom integration for Home Assistant — Shared UI 3.2.0 RC. Version 0.10.31.
 
 ## Install with HACS
 1. Open HACS → Custom repositories.
@@ -15,8 +15,11 @@ Requirements: Home Assistant 2026.10.4 or newer (newer versions not yet certifie
 ## Installazione italiana
 HACS → Repository personalizzati → aggiungere `https://github.com/GiorgioRoma/zigbee-control-center` come **Integrazione**. Scaricare, riavviare HA, quindi aggiungere l’integrazione da Impostazioni → Dispositivi e servizi se non già configurata.
 
-## UI 3.1
+## UI 3.2
 Paginated inventory (10/20/50/100 rows), sticky desktop headers, consistent filters, responsive inventory tables, compact navigation, simplified device dialogs and developer tools hidden behind an advanced disclosure. Native HA controls are retained where compatible. Local brand images are included for Home Assistant 2026.3+; HACS may use a separate icon source.
+
+## Interactive charts
+Shared history charts show sample counts, min/mean/max, sample inspection and gaps. Zigbee adds period filters and an interactive mesh with zoom, pan, node selection and link-quality filters.
 
 ## Status
 Release candidate. Native HA widgets are used when available, with fallback controls. Real HA frontend compatibility still needs validation. No Zigbee2MQTT support.

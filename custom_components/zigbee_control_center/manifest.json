@@ -1,7 +1,7 @@
 {
   "domain": "zigbee_control_center",
   "name": "Zigbee Control Center",
-  "version": "0.10.30",
+  "version": "0.10.31",
   "config_flow": true,
   "dependencies": [
     "frontend",
