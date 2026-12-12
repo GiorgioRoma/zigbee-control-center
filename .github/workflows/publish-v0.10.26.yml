@@ -1,0 +1,28 @@
+name: Publish v0.10.26
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-v0.10.26.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: 'v0.10.26'
+      RELEASE_TARGET: '1668409fb4691c4e2da95ba86f182890c4932906'
+      RELEASE_TITLE: 'Zigbee Control Center 0.10.26'
+    steps:
+      - name: Publish verified branding release
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release already exists; no changes made."
+            exit 0
+          fi
+          gh release create "$RELEASE_TAG" --target "$RELEASE_TARGET" --title "$RELEASE_TITLE" --prerelease --notes "Adds local Home Assistant branding, light/dark icons and high-resolution logos. Functional code unchanged. HACS validation passed."
