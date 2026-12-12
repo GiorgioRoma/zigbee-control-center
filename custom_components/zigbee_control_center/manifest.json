@@ -1,0 +1,22 @@
+{
+  "domain": "zigbee_control_center",
+  "name": "Zigbee Control Center",
+  "version": "0.10.25",
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http",
+    "panel_custom"
+  ],
+  "after_dependencies": [
+    "zha"
+  ],
+  "documentation": "https://github.com/GiorgioRoma/zigbee-control-center",
+  "iot_class": "local_push",
+  "requirements": [],
+  "codeowners": [
+    "@GiorgioRoma"
+  ],
+  "integration_type": "service",
+  "issue_tracker": "https://github.com/GiorgioRoma/zigbee-control-center/issues"
+}

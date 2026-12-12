@@ -1,0 +1,8 @@
+{
+  "config": {
+    "abort": {
+      "single_instance_allowed": "Already configured.",
+      "zha_not_configured": "Configure the Zigbee Home Automation (ZHA) integration first."
+    }
+  }
+}
