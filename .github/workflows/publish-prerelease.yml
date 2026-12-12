@@ -6,6 +6,9 @@ on:
       - 'custom_components/zigbee_control_center/manifest.json'
       - '.github/workflows/publish-prerelease.yml'
       - 'tests/**'
+      - 'custom_components/zigbee_control_center/config_flow.py'
+      - 'custom_components/zigbee_control_center/strings.json'
+      - 'custom_components/zigbee_control_center/translations/**'
   workflow_dispatch:
 permissions:
   contents: read

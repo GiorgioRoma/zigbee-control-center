@@ -3,6 +3,12 @@
     "abort": {
       "single_instance_allowed": "Already configured.",
       "zha_not_configured": "Configure the Zigbee Home Automation (ZHA) integration first."
+    },
+    "step": {
+      "user": {
+        "title": "Set up Zigbee Control Center",
+        "description": "The integration uses your existing ZHA network. You do not need to pair your devices again. Confirm to add the dashboard."
+      }
     }
   }
 }

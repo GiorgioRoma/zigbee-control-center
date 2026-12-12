@@ -11,4 +11,6 @@ class ZigbeeControlCenterConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason="single_instance_allowed")
         if not self.hass.config_entries.async_entries("zha"):
             return self.async_abort(reason="zha_not_configured")
+        if user_input is None:
+            return self.async_show_form(step_id="user")
         return self.async_create_entry(title="Zigbee Control Center", data={})
