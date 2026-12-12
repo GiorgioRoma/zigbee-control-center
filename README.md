@@ -5,7 +5,7 @@
   <img alt="Zigbee Control Center" src="custom_components/zigbee_control_center/brand/logo.png" width="370">
 </picture>
 
-Custom integration for Home Assistant — Shared UI 2.5.0 RC. Version 0.10.26.
+Custom integration for Home Assistant — Shared UI 2.5.0 RC. Version 0.10.27.
 
 ## Install with HACS
 1. Open HACS → Custom repositories.
@@ -18,8 +18,8 @@ Requirements: Home Assistant 2026.10.4 or newer (newer versions not yet certifie
 ## Installazione italiana
 HACS → Repository personalizzati → aggiungere `https://github.com/GiorgioRoma/zigbee-control-center` come **Integrazione**. Scaricare, riavviare HA, quindi aggiungere l’integrazione da Impostazioni → Dispositivi e servizi se non già configurata.
 
-## Branding
-Local brand images are included for Home Assistant 2026.3+; HACS may use a separate icon source.
+## UI 3.0
+Responsive inventory tables, compact navigation, simplified device dialogs and developer tools hidden behind an advanced disclosure. Native HA controls are retained where compatible. Local brand images are included for Home Assistant 2026.3+; HACS may use a separate icon source.
 
 ## Status
 Release candidate. Native HA widgets are used when available, with fallback controls. Real HA frontend compatibility still needs validation. No Zigbee2MQTT support.

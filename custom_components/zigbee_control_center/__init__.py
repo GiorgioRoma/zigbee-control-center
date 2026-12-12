@@ -20,7 +20,7 @@ from .legacy_cleanup import async_preview_legacy_cleanup, async_apply_legacy_cle
 DOMAIN = "zigbee_control_center"
 PANEL_PATH = "zigbee-control-center-native"
 LEGACY_PANEL_PATH = "zigbee-control-center"
-ASSET_PREFIX = "/zcc-assets-v0125"
+ASSET_PREFIX = "/zcc-assets-v0127"
 LEGACY_HISTORY_ENTITY = "sensor.zigbee_monitor_inventory"
 
 
@@ -228,7 +228,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_PATH,
-        webcomponent_name="zcc-panel-v0125",
+        webcomponent_name="zcc-panel-v0127",
         sidebar_title="Zigbee Control Center",
         sidebar_icon="mdi:zigbee",
         module_url=f"{ASSET_PREFIX}/panel.js",
