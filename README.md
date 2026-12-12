@@ -1,11 +1,8 @@
 # Zigbee Control Center
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="custom_components/zigbee_control_center/brand/dark_logo.png">
-  <img alt="Zigbee Control Center" src="custom_components/zigbee_control_center/brand/logo.png" width="370">
-</picture>
+![Zigbee Control Center](https://raw.githubusercontent.com/GiorgioRoma/zigbee-control-center/v0.10.27/custom_components/zigbee_control_center/brand/icon.png)
 
-Custom integration for Home Assistant — Shared UI 2.5.0 RC. Version 0.10.27.
+Custom integration for Home Assistant — Shared UI 3.0.0 RC. Version 0.10.28.
 
 ## Install with HACS
 1. Open HACS → Custom repositories.
