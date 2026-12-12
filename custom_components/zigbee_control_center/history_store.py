@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 import time
+import asyncio
 from pathlib import Path
 from typing import Any
 
@@ -190,8 +191,13 @@ class ZigbeeHistoryStore:
         sample["source"] = source
         history = [x for x in self.data.get("history", []) if x.get("t") != sample["t"]]
         history.append(sample)
+        previous = self.data["history"]
         self.data["history"] = _prune(history)
-        await self._save()
+        try:
+            await self._save()
+        except (Exception, asyncio.CancelledError):
+            self.data["history"] = previous
+            raise
         return {"stored": True, "timestamp": sample["t"], "device_count": len(sample["devices"])}
 
     async def async_get(self) -> dict[str, Any]:
