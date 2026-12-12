@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.1
+
+- Freeze features for final acceptance testing.
+- Versioned frontend assets and prerelease publication support.
+- Add explicit installation, upgrade, rollback and hardware acceptance checklist.
+- Add automated diagnostic privacy regression tests.
+- Runtime certification remains pending.
+
 ## 0.11.0 (pre-release)
 
 - Remove developer audit/collaboration controls from public panel.
