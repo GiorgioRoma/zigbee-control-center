@@ -14,13 +14,11 @@ from homeassistant.exceptions import ConfigEntryNotReady
 
 from .scan_manager import ScanManager
 from .history_store import ZigbeeHistoryStore
-from .dependency_audit import async_run_dependency_audit
-from .legacy_cleanup import async_preview_legacy_cleanup, async_apply_legacy_cleanup
 
 DOMAIN = "zigbee_control_center"
 PANEL_PATH = "zigbee-control-center-native"
 LEGACY_PANEL_PATH = "zigbee-control-center"
-ASSET_PREFIX = "/zcc-assets-v0133"
+ASSET_PREFIX = "/zcc-assets-v01100"
 LEGACY_HISTORY_ENTITY = "sensor.zigbee_monitor_inventory"
 
 
@@ -76,61 +74,6 @@ async def websocket_history_append(
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/dependencies/audit"})
-@websocket_api.async_response
-async def websocket_dependencies_audit(
-    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
-) -> None:
-    """Run a read-only audit of ZHA, Monitor and Toolkit dependencies."""
-    history_store = _history_store(hass)
-    result = await async_run_dependency_audit(hass, history_store)
-    try:
-        result["legacy_cleanup"] = await async_preview_legacy_cleanup(hass, history_store, audit=result)
-    except Exception as err:
-        result["legacy_cleanup"] = {
-            "read_only": True,
-            "scan_complete": False,
-            "can_apply": False,
-            "nothing_to_do": False,
-            "blockers": [f"Anteprima pulizia non disponibile: {err}"],
-        }
-    connection.send_result(msg["id"], result)
-
-
-@websocket_api.require_admin
-@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/legacy/cleanup/preview"})
-@websocket_api.async_response
-async def websocket_legacy_cleanup_preview(
-    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
-) -> None:
-    """Return a read-only plan for reversible legacy cleanup."""
-    try:
-        result = await async_preview_legacy_cleanup(hass, _history_store(hass))
-    except Exception as err:
-        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
-        return
-    connection.send_result(msg["id"], result)
-
-
-@websocket_api.require_admin
-@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/legacy/cleanup/apply", probatio.Required("confirm"): bool, probatio.Required("plan_token"): str})
-@websocket_api.async_response
-async def websocket_legacy_cleanup_apply(
-    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
-) -> None:
-    """Apply a freshly revalidated reversible cleanup plan."""
-    try:
-        if msg["confirm"] is not True:
-            raise ValueError("Conferma esplicita necessaria")
-        async with hass.data[DOMAIN]["cleanup_lock"]:
-            result = await async_apply_legacy_cleanup(hass, _history_store(hass), msg["plan_token"])
-    except (ValueError, OSError) as err:
-        connection.send_error(msg["id"], websocket_api.ERR_INVALID_FORMAT, str(err))
-        return
-    connection.send_result(msg["id"], result)
-
-
-@websocket_api.require_admin
 @websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/scan/start", probatio.Required("diagnostic"): bool})
 @websocket_api.async_response
 async def websocket_scan_start(hass, connection, msg):
@@ -178,7 +121,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Register the panel and initialize independent persistent history."""
     domain_data = hass.data.setdefault(DOMAIN, {})
     domain_data.setdefault("history_lock", asyncio.Lock())
-    domain_data.setdefault("cleanup_lock", asyncio.Lock())
     history_store = domain_data.get("history_store")
     if history_store is None:
         history_store = domain_data["history_store"] = ZigbeeHistoryStore(hass)
@@ -204,9 +146,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, websocket_history_get)
         websocket_api.async_register_command(hass, websocket_history_migrate)
         websocket_api.async_register_command(hass, websocket_history_append)
-        websocket_api.async_register_command(hass, websocket_dependencies_audit)
-        websocket_api.async_register_command(hass, websocket_legacy_cleanup_preview)
-        websocket_api.async_register_command(hass, websocket_legacy_cleanup_apply)
         domain_data["websocket_registered"] = True
 
     if not domain_data.get("static_v0120"):
@@ -228,7 +167,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_PATH,
-        webcomponent_name="zcc-panel-v0133",
+        webcomponent_name="zcc-panel-v01100",
         sidebar_title="Zigbee Control Center",
         sidebar_icon="mdi:zigbee",
         module_url=f"{ASSET_PREFIX}/panel.js",
