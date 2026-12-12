@@ -1,6 +1,6 @@
 import './cc-lit-advanced.js';
 import { LitElement, html, nothing, unsafeCSS } from './cc-lit-runtime.js';
-import { uiCss, displayText as e, menuMarkup, toggleMenu, metric, UI_VERSION, fragments ,searchField,nativeSurfaceCss,syncDetailDialog,detailClosed,finalResponsiveCss,ux3Css,diagnosticTable,uiAudit,confirmPrompt,finishPrompt,promptMarkup,loadingIndicator,statusNotice,detailHeader,intervalPrompt} from './cc-ui.js';
+import { uiCss, displayText as e, menuMarkup, toggleMenu, metric, UI_VERSION, fragments ,searchField,nativeSurfaceCss,syncDetailDialog,detailClosed,finalResponsiveCss,ux3Css,diagnosticTable,uiAudit,confirmPrompt,finishPrompt,promptMarkup,loadingIndicator,statusNotice,detailHeader,intervalPrompt,VisiblePoll,boundedRead} from './cc-ui.js';
 import { inventory, samples, statusLabel, roleLabel, fmt } from './zcc-inventory.js';
 import { fetchZhaSnapshot, requestTopologyScan, topologySignature, ZHA_API_COMPATIBILITY } from './zha-adapter.js';
 
@@ -30,7 +30,7 @@ class ZCCPanel extends LitElement {
     '_busy', 'notice', 'tableSort', 'tableDesc', '_panel', '_zhaDevices', '_areas',
     '_loading', '_loadError', '_inventoryUpdated', '_topologyUpdated', '_topologyScanning',
     '_history', '_historyMeta', '_historyError', '_historyLoading',
-    '_dependencyReport', '_dependencyRunning', '_topologyTestRunning', '_scanState',
+    '_dependencyReport', '_dependencyRunning', '_topologyTestRunning', '_scanState', '_scanConnectionError',
     '_legacyCleanupPreview', '_legacyCleanupRunning', '_advancedOpen',
   ].map(k => [k, { state: true }]).concat([['narrow', { type: Boolean, reflect: true }]]));
 
@@ -50,33 +50,35 @@ class ZCCPanel extends LitElement {
   set panel(p) { this._panel = p; }
   get panel() { return this._panel; }
   set hass(v) {
-    const first = !this._hass && v;
+    const old = this._hass, first = !old && v;
     this._hass = v;
-    this.requestUpdate();
-    if (first && this.isConnected) { this.loadZhaDevices({ silent: true }); this.loadHistory({ silent: true }); }
+    const relevant = first || (this._zhaDevices || []).some(d => (d.entities || []).some(e => {
+      const id=e?.entity_id||e?.id; return id && old?.states?.[id]!==v?.states?.[id];
+    }));
+    if (relevant) this._stateRevision=(this._stateRevision||0)+1;
+    if (relevant || old?.language!==v?.language || old?.user?.is_admin!==v?.user?.is_admin) this.requestUpdate();
+    if (first && this.isConnected) {this._scanLoop?.wake();this._inventoryLoop?.wake();this.loadHistory({silent:true});}
   }
   get hass() { return this._hass; }
   get states() { return this._hass?.states || {}; }
   get admin() { return this._hass?.user?.is_admin === true; }
   get data() {
-    return inventory(this._zhaDevices, this.states, this._areas, this._history, this._inventoryUpdated || Date.now() / 1000, this._topologyUpdated);
+    const key=[this._zhaDevices,this._areas,this._history,this._inventoryUpdated,this._topologyUpdated,this._stateRevision];
+    if (!this._inventoryCache || key.some((v,i)=>v!==this._inventoryCache.key[i])) this._inventoryCache={key,value:inventory(this._zhaDevices,this.states,this._areas,this._history,this._inventoryUpdated||Date.now()/1000,this._topologyUpdated)};
+    return this._inventoryCache.value;
   }
 
   connectedCallback() {
     super.connectedCallback();
-    if (this._hass) { this.loadZhaDevices({ silent: true }); this.loadHistory({ silent: true }); }
-    this._scanPoll = window.setInterval(() => this.syncScan(), 1000);
-    this.syncScan();
-    this._refreshTimer = window.setInterval(() => {
-      if (this.isConnected && this._hass && !this._loading) this.loadZhaDevices({ silent: true });
-    }, REFRESH_INTERVAL_MS);
+    this._scanLoop=new VisiblePoll(()=>this.syncScan(),()=>this.scanActive?1000:10000);
+    this._inventoryLoop=new VisiblePoll(async()=>{if(!this._hass)return true;await this.loadZhaDevices({silent:true});if(!this._historyLoaded)await this.loadHistory({silent:true});return !this._loadError;},()=>REFRESH_INTERVAL_MS);
+    this._scanLoop.start();this._inventoryLoop.start();
+    if(this._hass&&!document.hidden)this.loadHistory({silent:true});
   }
   disconnectedCallback() {
     finishPrompt(this,false);
     super.disconnectedCallback();
-    window.clearInterval(this._scanPoll);
-    if (this._refreshTimer) window.clearInterval(this._refreshTimer);
-    this._refreshTimer = null;
+    this._scanLoop?.stop();this._inventoryLoop?.stop();
     if (this._topologyTask) window.clearTimeout(this._topologyTask);
     this._topologyTask = null;
   }
@@ -88,7 +90,8 @@ class ZCCPanel extends LitElement {
     if (!silent) this.notice = 'Lettura inventario direttamente da ZHA…';
     this._loadPromise = (async () => {
       try {
-        const snapshot = await fetchZhaSnapshot(this._hass);
+        const snapshot = await boundedRead(fetchZhaSnapshot(this._hass));
+        if(!this.isConnected)return;
         this._zhaDevices = snapshot.devices;
         this._areas = snapshot.areas;
         this._inventoryUpdated = snapshot.fetchedAt;
@@ -110,9 +113,14 @@ class ZCCPanel extends LitElement {
     if (!this._hass?.callWS || this._historyLoading) return;
     this._historyLoading = true;
     try {
-      // Retry the one-time import only while the legacy sensor has not been migrated.
-      await this._hass.callWS({ type: HISTORY_MIGRATE });
-      const payload = await this._hass.callWS({ type: HISTORY_GET });
+      // Read history independently of the optional legacy import, with a bounded retry cadence.
+      if(this._historyMeta?.legacy_import?.status!=='completed'&&Date.now()-(this._lastMigrationAttempt||0)>300000){
+        this._lastMigrationAttempt=Date.now();
+        try{await boundedRead(this._hass.callWS({type:HISTORY_MIGRATE}));}catch(_){/* History remains readable. */}
+      }
+      const payload = await boundedRead(this._hass.callWS({ type: HISTORY_GET }));
+      if(!this.isConnected)return;
+      this._historyLoaded=true;
       this._history = Array.isArray(payload?.history) ? payload.history : [];
       this._historyMeta = payload?.meta || {};
       this._historyError = '';
@@ -146,18 +154,19 @@ class ZCCPanel extends LitElement {
     this._syncing = true;
     const revision = this._scanRevision || 0;
     try {
-      const state = await Promise.race([this._hass.callWS({type:'zigbee_control_center/scan/status'}), delay(10000).then(()=>{throw Error('Timeout stato');})]);
+      const state = await boundedRead(this._hass.callWS({type:'zigbee_control_center/scan/status'}),10000);
+      if(!this.isConnected)return true;
       if (revision !== (this._scanRevision || 0)) return;
       this._scanConnectionError = null;
       const previous = this._scanState;
-      this._scanState = state;
-      this.mergeRadioResult();
+      if(JSON.stringify(previous)!==JSON.stringify(state)){this._scanState=state;this.mergeRadioResult();}
       if (state.id && !state.active && (previous.active || previous.id !== state.id)) {
         await this.loadZhaDevices({silent:true});
         await this.loadHistory({silent:true});
         this.notice = `Scansione: ${state.status}${state.saved ? ' · storico salvato' : ''}${state.error || state.history_error ? ' · '+(state.error || state.history_error) : ''}`;
       }
-    } catch (err) { this._scanConnectionError = String(err?.message || err); } finally { this._syncing = false; }
+      return true;
+    } catch (err) { this._scanConnectionError = String(err?.message || err); return false; } finally { this._syncing = false; }
   }
   scanControls(diagnostic) {
     const state = this._scanState || {};
@@ -177,7 +186,7 @@ class ZCCPanel extends LitElement {
     try {
       this._scanRevision = (this._scanRevision || 0) + 1;
       this._scanState = await requestTopologyScan(this._hass, false);
-      this.notice = 'Scansione avviata sul server Home Assistant.';
+      this.notice = 'Scansione avviata sul server Home Assistant.';this._scanLoop?.wake();
     } catch (err) { this.notice = `Richiesta ZHA non riuscita: ${String(err?.message || err)}`; }
     finally { this._busy = false; this._topologyScanning = false; this.requestUpdate(); }
   }
@@ -447,11 +456,12 @@ class ZCCPanel extends LitElement {
       ${uiAudit()}`:nothing}</details>${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"error")}` : ''}`;
 
     return html`<main class="cc-main" @click=${this.handleClick} @input=${this.handleInput} @change=${this.handleChange} @keydown=${this.handleKey}>
-      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>Inventario e diagnostica diretti da ZHA · v0.10.32 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} Aggiorna inventario</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? 'Scansione in corso…' : 'Scansione topologia'}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
+      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>Inventario e diagnostica diretti da ZHA · v0.10.33 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} Aggiorna inventario</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? 'Scansione in corso…' : 'Scansione topologia'}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
       <cc-tabs-v320 .tabs=${tabs.map(([id, label]) => ({ id, label }))} .active=${this.section} @cc-navigate=${ev => this.navigate(ev.detail.id)}></cc-tabs-v320>
       <div class="cc-stats">${stat('Dispositivi', ds.length, '', 'mdi:devices', 'all')}${stat('Disponibili', count('online'), 'ok', 'mdi:check-circle-outline', 'online')}${stat('Non disponibili', count('offline'), 'bad', 'mdi:close-circle-outline', 'offline')}${stat('Router', ds.filter(d => d.role === 'Router').length, '', 'mdi:router-wireless', 'router')}${stat('Batterie basse', low.length, 'warn', 'mdi:battery-low', 'low')}${stat('Anomalie', data.alerts.length, 'warn', 'mdi:alert-outline', 'alert')}</div>
       <p class="cc-caption">Inventario: ${e(fmt(data.updated))} · Non valutabili: ${avail ? count('unknown') : '—'} · LQI/RSSI/ultimo contatto: dati ZHA</p>
-      ${!avail ? html`${statusNotice(this._loadError ? e(this._loadError) : 'Inventario ZHA non ancora caricato.',this._loadError?"error":"info")}` : ''}
+      ${!avail ? html`${statusNotice(this._loadError ? e(this._loadError) : 'Inventario ZHA non ancora caricato.',this._loadError?"error":"info")}` : this._loadError ? statusNotice('Inventario non aggiornato: '+this._loadError,'warning') : ''}
+      ${this._scanConnectionError ? statusNotice('Stato scansione non aggiornato: '+this._scanConnectionError,'warning') : ''}
       ${this.notice ? html`${statusNotice(this.notice)}` : ''}
       ${body}
       ${promptMarkup(this)}
@@ -534,4 +544,4 @@ class ZCCPanel extends LitElement {
   }
 }
 
-if (!customElements.get('zcc-panel-v0132')) customElements.define('zcc-panel-v0132', ZCCPanel);
+if (!customElements.get('zcc-panel-v0133')) customElements.define('zcc-panel-v0133', ZCCPanel);
