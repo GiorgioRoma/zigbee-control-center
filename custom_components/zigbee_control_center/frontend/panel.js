@@ -1,6 +1,6 @@
 import './cc-lit-advanced.js';
 import { LitElement, html, nothing, unsafeCSS } from './cc-lit-runtime.js';
-import { uiCss, displayText as e, menuMarkup, toggleMenu, metric, UI_VERSION, fragments ,searchField,nativeSurfaceCss,syncDetailDialog,detailClosed,finalResponsiveCss,ux3Css,mobile4Css,mobileNavCss,mobileFilterCss,mobileDetailCss,haTheme4Css,detail41Css,inventory41Css,polish41Css,areaDisplay,technicalLabel,durationDisplay,deviceIcon,registeredDeviceEntities,diagnosticTable,confirmPrompt,finishPrompt,promptMarkup,loadingIndicator,statusNotice,detailHeader,intervalPrompt,VisiblePoll,boundedRead} from './cc-ui.js';
+import { uiCss, displayText as e, menuMarkup, toggleMenu, metric, UI_VERSION, fragments ,searchField,nativeSurfaceCss,syncDetailDialog,detailClosed,finalResponsiveCss,ux3Css,mobile4Css,mobileNavCss,mobileFilterCss,mobileDetailCss,haTheme4Css,detail41Css,inventory41Css,polish41Css,polish42Css,areaDisplay,technicalLabel,durationDisplay,deviceIcon,registeredDeviceEntities,diagnosticTable,confirmPrompt,finishPrompt,promptMarkup,loadingIndicator,statusNotice,detailHeader,intervalPrompt,VisiblePoll,boundedRead} from './cc-ui.js';
 import { inventory, samples, statusLabel, roleLabel, fmt } from './zcc-inventory.js';
 import { fetchZhaSnapshot, requestTopologyScan, topologySignature, ZHA_API_COMPATIBILITY } from './zha-adapter.js';
 
@@ -21,7 +21,7 @@ const css = `
 @media(max-width:1250px){.z-split{grid-template-columns:1fr}.z-groups{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:800px){.z-network{grid-template-columns:1fr}.z-groups{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.z-groups{grid-template-columns:1fr}.z-head{align-items:flex-start}.z-table table{min-width:720px}}`;
 
 class ZCCPanel extends LitElement {
-  static styles = unsafeCSS(uiCss + nativeSurfaceCss + finalResponsiveCss + css + `.z-scan-spinner{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:z-spin 1s linear infinite}@keyframes z-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.z-scan-spinner{animation:none}}` + ux3Css + mobile4Css + mobileNavCss + mobileFilterCss + mobileDetailCss + haTheme4Css + detail41Css + inventory41Css + polish41Css);
+  static styles = unsafeCSS(uiCss + nativeSurfaceCss + finalResponsiveCss + css + `.z-scan-spinner{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:z-spin 1s linear infinite}@keyframes z-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.z-scan-spinner{animation:none}}` + ux3Css + mobile4Css + mobileNavCss + mobileFilterCss + mobileDetailCss + haTheme4Css + detail41Css + inventory41Css + polish41Css + polish42Css);
   static properties = Object.fromEntries([
     '_uiPrompt', 'section', 'search', 'filtersOpen', 'filter', 'area', 'roleFilter', 'selected', 'detailTab', 'historyId',
     '_busy', 'notice', 'tableSort', 'tableDesc', '_panel', '_zhaDevices', '_areas',
@@ -199,7 +199,7 @@ class ZCCPanel extends LitElement {
 
   downloadSupport() {
     const state=this._scanState || {}, data=this.data;
-    const report={version:'1.0.0-rc.3',core:this._hass?.config?.version || null,device_count:data.devices.length,history_samples:data.history.length,scan:{status:state.status,auto_enabled:state.auto_enabled,interval_minutes:state.interval_minutes,records:(state.records||[]).map(r=>({origin:r.origin,status:r.status,elapsed:r.elapsed,saved:!!r.saved}))}};
+    const report={version:'1.0.0-rc.4',core:this._hass?.config?.version || null,device_count:data.devices.length,history_samples:data.history.length,scan:{status:state.status,auto_enabled:state.auto_enabled,interval_minutes:state.interval_minutes,records:(state.records||[]).map(r=>({origin:r.origin,status:r.status,elapsed:r.elapsed,saved:!!r.saved}))}};
     const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='zigbee-control-center-support.json';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   scanLog() {
@@ -225,7 +225,7 @@ class ZCCPanel extends LitElement {
       <cc-ha-card class="cc-card"><h3>Andamento LQI storico</h3>${this.chart(data, d.id)}<p class="cc-caption">Lo storico è conservato nello storage locale del Control Center. I valori correnti arrivano direttamente da ZHA.</p></cc-ha-card>`;
     if (this.detailTab === 'mesh') body = html`
       <div class="z-groups">
-        ${group(this.tr('Dispositivo','Device'), [['Ruolo', roleLabel(d.role)], ['Vicini dichiarati da ZHA', d.neighbors.length], ['Terminali figli', d.children.length]])}
+        ${group(this.tr('Dispositivo','Device'), [['Ruolo', roleLabel(d.role)], ['Vicini dichiarati da ZHA', d.neighbors.length], ['Terminali collegati', d.children.length]])}
         ${group('Qualità radio', [['LQI diretto', d.lqi], ['RSSI diretto', d.rssi === null ? '—' : `${d.rssi} dBm`], ['Miglior LQI vicino', d.best]])}
         ${group('Topologia', [['Rotte attive', d.routes], ['Ultimo aggiornamento inventario', fmt(data.updated)], ['Completamento radio', 'Gestito dal backend']])}
       </div>
@@ -259,7 +259,7 @@ class ZCCPanel extends LitElement {
 
   distribution(data) {
     const routers = data.devices.filter(d => ['Coordinator', 'Router'].includes(d.role));
-    return html`<cc-ha-card class="cc-card"><h2>Distribuzione terminali</h2><div class="cc-table-wrap">${diagnosticTable(["Coordinatore / router", "Terminali figli", "Rotte attive", "Vicini"],(fragments(routers.map(d => [html`<cc-ha-action @click=${()=>this.go(d.id)}>${e(d.name)}</cc-ha-action>`,html`${d.children.length}`,html`${e(d.routes)}`,html`${d.neighbors.length}`]))))}</div></cc-ha-card>`;
+    return html`<cc-ha-card class="cc-card"><h2>Distribuzione terminali</h2><div class="cc-table-wrap">${diagnosticTable(["Coordinatore / router", "Terminali collegati", "Rotte attive", "Vicini"],(fragments(routers.map(d => [html`<cc-ha-action @click=${()=>this.go(d.id)}>${e(d.name)}</cc-ha-action>`,html`${d.children.length}`,html`${e(d.routes)}`,html`${d.neighbors.length}`]))))}</div></cc-ha-card>`;
   }
 
   render() {
@@ -291,7 +291,7 @@ class ZCCPanel extends LitElement {
 ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"error")}` : ''}`;
 
     return html`<main class="cc-main" data-section=${this.section} @click=${this.handleClick} @input=${this.handleInput} @change=${this.handleChange} @keydown=${this.handleKey}>
-      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Inventario e diagnostica diretti da ZHA','Direct ZHA inventory and diagnostics')} · v1.0.0-rc.3 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
+      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Inventario e diagnostica diretti da ZHA','Direct ZHA inventory and diagnostics')} · v1.0.0-rc.4 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
       <label class="cc-mobile-nav">Sezione <select aria-label="Sezione" .value=${this.section} @change=${ev=>this.navigate(ev.target.value)}>${tabs.map(([id,label])=>({id,label})).map(x=>html`<option value=${x.id} ?selected=${x.id===this.section}>${x.label}</option>`)}</select></label><cc-tabs-v320 class="cc-main-tabs" .tabs=${tabs.map(([id, label]) => ({ id, label }))} .active=${this.section} @cc-navigate=${ev => this.navigate(ev.detail.id)}></cc-tabs-v320>
       <div class="cc-stats">${stat(this.tr('Dispositivi','Devices'), ds.length, '', 'mdi:devices', 'all')}${stat(this.tr('Disponibili','Available'), count('online'), 'ok', 'mdi:check-circle-outline', 'online')}${stat(this.tr('Non disponibili','Unavailable'), count('offline'), 'bad', 'mdi:close-circle-outline', 'offline')}${stat('Router', ds.filter(d => d.role === 'Router').length, '', 'mdi:router-wireless', 'router')}${stat(this.tr('Batterie basse','Low batteries'), low.length, 'warn', 'mdi:battery-low', 'low')}${stat(this.tr('Anomalie','Issues'), data.alerts.length, 'warn', 'mdi:alert-outline', 'alert')}</div>
       <p class="cc-caption">Inventario: ${e(fmt(data.updated))} · Non valutabili: ${avail ? count('unknown') : '—'} · LQI/RSSI/ultimo contatto: dati ZHA</p>
@@ -374,4 +374,4 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
   }
 }
 
-if (!customElements.get('zcc-panel-v10003')) customElements.define('zcc-panel-v10003', ZCCPanel);
+if (!customElements.get('zcc-panel-v10004')) customElements.define('zcc-panel-v10004', ZCCPanel);
