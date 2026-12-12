@@ -199,7 +199,7 @@ class ZCCPanel extends LitElement {
 
   downloadSupport() {
     const state=this._scanState || {}, data=this.data;
-    const report={version:'1.0.0-rc.1',core:this._hass?.config?.version || null,device_count:data.devices.length,history_samples:data.history.length,scan:{status:state.status,auto_enabled:state.auto_enabled,interval_minutes:state.interval_minutes,records:(state.records||[]).map(r=>({origin:r.origin,status:r.status,elapsed:r.elapsed,saved:!!r.saved}))}};
+    const report={version:'1.0.0-rc.2',core:this._hass?.config?.version || null,device_count:data.devices.length,history_samples:data.history.length,scan:{status:state.status,auto_enabled:state.auto_enabled,interval_minutes:state.interval_minutes,records:(state.records||[]).map(r=>({origin:r.origin,status:r.status,elapsed:r.elapsed,saved:!!r.saved}))}};
     const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='zigbee-control-center-support.json';a.click();window.setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   scanLog() {
@@ -291,7 +291,7 @@ class ZCCPanel extends LitElement {
 ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"error")}` : ''}`;
 
     return html`<main class="cc-main" data-section=${this.section} @click=${this.handleClick} @input=${this.handleInput} @change=${this.handleChange} @keydown=${this.handleKey}>
-      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Inventario e diagnostica diretti da ZHA','Direct ZHA inventory and diagnostics')} · v1.0.0-rc.1 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
+      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Inventario e diagnostica diretti da ZHA','Direct ZHA inventory and diagnostics')} · v1.0.0-rc.2 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
       <label class="cc-mobile-nav">Sezione <select aria-label="Sezione" .value=${this.section} @change=${ev=>this.navigate(ev.target.value)}>${tabs.map(([id,label])=>({id,label})).map(x=>html`<option value=${x.id} ?selected=${x.id===this.section}>${x.label}</option>`)}</select></label><cc-tabs-v320 class="cc-main-tabs" .tabs=${tabs.map(([id, label]) => ({ id, label }))} .active=${this.section} @cc-navigate=${ev => this.navigate(ev.detail.id)}></cc-tabs-v320>
       <div class="cc-stats">${stat(this.tr('Dispositivi','Devices'), ds.length, '', 'mdi:devices', 'all')}${stat(this.tr('Disponibili','Available'), count('online'), 'ok', 'mdi:check-circle-outline', 'online')}${stat(this.tr('Non disponibili','Unavailable'), count('offline'), 'bad', 'mdi:close-circle-outline', 'offline')}${stat('Router', ds.filter(d => d.role === 'Router').length, '', 'mdi:router-wireless', 'router')}${stat(this.tr('Batterie basse','Low batteries'), low.length, 'warn', 'mdi:battery-low', 'low')}${stat(this.tr('Anomalie','Issues'), data.alerts.length, 'warn', 'mdi:alert-outline', 'alert')}</div>
       <p class="cc-caption">Inventario: ${e(fmt(data.updated))} · Non valutabili: ${avail ? count('unknown') : '—'} · LQI/RSSI/ultimo contatto: dati ZHA</p>
@@ -374,4 +374,4 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
   }
 }
 
-if (!customElements.get('zcc-panel-v10001')) customElements.define('zcc-panel-v10001', ZCCPanel);
+if (!customElements.get('zcc-panel-v10002')) customElements.define('zcc-panel-v10002', ZCCPanel);
