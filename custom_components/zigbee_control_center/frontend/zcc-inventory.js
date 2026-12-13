@@ -114,7 +114,9 @@ export function inventory(zhaDevices, states = {}, areas = {}, storedHistory = [
     const routesActive = routesList.filter(r => /active/i.test(r.status)).length;
     const children = neighbors.filter(n => /child/i.test(n.relationship) && /end.?device/i.test(n.type)).map(n => n.ieee);
     const bestNeighbor = neighbors.map(n => n.lqi).filter(v => v !== null).reduce((max, v) => max === null || v > max ? v : max, null);
+    const diagnostic = entities.find(e => /(?:^|[._])(?:lqi|linkquality)(?:[._]|$)/i.test(e.id) && bounded(e.s?.state,255)!==null);
     const lqi = ownLqi;
+    const entityLqi = diagnostic ? bounded(diagnostic.s.state,255) : null;
     const powerSource = String(d.power_source || 'Unknown');
     const issues = [];
     if (status === 'offline') issues.push('ZHA segnala il dispositivo non disponibile');
@@ -142,6 +144,9 @@ export function inventory(zhaDevices, states = {}, areas = {}, storedHistory = [
       batteryEntity: battery.entity,
       batteryUpdated: battery.updated,
       lqi,
+      displayLqi: lqi ?? entityLqi,
+      lqiSource: lqi !== null ? 'ZHA diretto' : entityLqi !== null ? 'Entità diagnostica' : null,
+      lqiUpdated: lqi !== null ? d.last_seen ?? null : diagnostic?.s?.last_updated ?? null,
       rssi: ownRssi,
       best: bestNeighbor ?? lqi,
       links: incoming,
@@ -185,6 +190,21 @@ export function inventory(zhaDevices, states = {}, areas = {}, storedHistory = [
   const history = array(storedHistory)
     .filter(x => x && numeric(x.t) !== null && x.devices && typeof x.devices === 'object')
     .sort((a, b) => Number(a.t) - Number(b.t));
+  for (const device of devices) {
+    if (device.displayLqi !== null) continue;
+    if (device.best !== null) {
+      device.displayLqi = device.best;
+      device.lqiSource = 'Topologia (link in ingresso)';
+      device.lqiUpdated = topologyUpdatedAt;
+      continue;
+    }
+    const previous = samples(history, device.id).at(-1);
+    if (previous) {
+      device.displayLqi = previous.v;
+      device.lqiSource = 'Storico';
+      device.lqiUpdated = previous.t;
+    }
+  }
   const errors = [];
   if (!available) errors.push(['ZHA', 'Risposta inventario non disponibile']);
   return {
