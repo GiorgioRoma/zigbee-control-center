@@ -19,7 +19,7 @@ from .native_reporting_adapter import configure_reporting
 DOMAIN = "zigbee_control_center"
 PANEL_PATH = "zigbee-control-center-native"
 LEGACY_PANEL_PATH = "zigbee-control-center"
-ASSET_PREFIX = "/zcc-assets-v10015"
+ASSET_PREFIX = "/zcc-assets-v10016"
 LEGACY_HISTORY_ENTITY = "sensor.zigbee_monitor_inventory"
 
 
@@ -182,7 +182,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, websocket_history_append)
         domain_data["websocket_registered"] = True
 
-    if not domain_data.get("static_v10015"):
+    if not domain_data.get("static_v10016"):
         folder = Path(__file__).parent / "frontend"
         assets = [
             "panel.js", "zcc-inventory.js", "zha-adapter.js", "cc-ui.js",
@@ -192,7 +192,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             StaticPathConfig(f"{ASSET_PREFIX}/{name}", str(folder / name), False)
             for name in assets
         ])
-        domain_data["static_v10015"] = True
+        domain_data["static_v10016"] = True
 
     # Remove both known previous routes before registering the single canonical panel.
     frontend.async_remove_panel(hass, LEGACY_PANEL_PATH)
@@ -201,7 +201,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_PATH,
-        webcomponent_name="zcc-panel-v10015",
+        webcomponent_name="zcc-panel-v10016",
         sidebar_title="Zigbee Control Center",
         sidebar_icon="mdi:zigbee",
         module_url=f"{ASSET_PREFIX}/panel.js",
