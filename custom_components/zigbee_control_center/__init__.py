@@ -191,6 +191,94 @@ async def websocket_configuration_history(hass, connection, msg):
     connection.send_result(msg["id"], await configuration_journal(hass).list())
 
 
+def _configuration_state(hass, entity_id):
+    """Only allow writable ZHA configuration-category entities."""
+    from homeassistant.helpers import entity_registry as er
+    registry = er.async_get(hass)
+    entry = registry.async_get(entity_id)
+    state = hass.states.get(entity_id)
+    if entry is None or entry.platform != "zha" or str(entry.entity_category) not in ("config", "EntityCategory.CONFIG"):
+        raise ValueError("Entity is not a ZHA configuration parameter")
+    if state is None or state.state in ("unknown", "unavailable"):
+        raise ValueError("Configuration entity unavailable")
+    return state
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/configuration_entity",
+    probatio.Required("entity_id"): str,
+    probatio.Required("value"): str,
+    probatio.Required("confirm"): bool,
+    probatio.Optional("restore_id"): str,
+})
+@websocket_api.async_response
+async def websocket_configuration_entity(hass, connection, msg):
+    """Write supported configuration entities and verify HA state."""
+    event = None
+    journal = configuration_journal(hass)
+    lock = hass.data[DOMAIN].setdefault("configuration_write_lock", asyncio.Lock())
+    try:
+        if not msg["confirm"]:
+            raise ValueError("Explicit confirmation required")
+        async with lock:
+            entity_id = msg["entity_id"]
+            state = _configuration_state(hass, entity_id)
+            before = state.state
+            value = msg["value"]
+            domain = entity_id.split(".", 1)[0]
+            payload = {"entity_id": entity_id}
+            if domain == "number":
+                import math
+                n = float(value)
+                low, high, step = (float(state.attributes[k]) for k in ("min", "max", "step"))
+                if not math.isfinite(n) or not low <= n <= high or step <= 0 or abs((n-low)/step-round((n-low)/step)) > 1e-6:
+                    raise ValueError("Invalid numeric configuration value")
+                service = "set_value"
+                payload["value"] = n
+            elif domain == "select":
+                if value not in state.attributes.get("options", []):
+                    raise ValueError("Invalid option")
+                service = "select_option"
+                payload["option"] = value
+            elif domain == "switch" and value in ("on", "off"):
+                service = "turn_" + value
+            else:
+                raise ValueError("Unsupported configuration entity")
+            restore_id = msg.get("restore_id")
+            if restore_id:
+                source = next((r for r in await journal.list() if r["id"] == restore_id), None)
+                if not source or source.get("kind") != "entity" or source.get("status") != "state_verified" or source.get("entity_id") != entity_id or source.get("before") != value or source.get("after") != before:
+                    raise ValueError("Restore refused: current value differs from recorded state")
+            event = dict(id=uuid.uuid4().hex,time=time.time(),kind="entity",entity_id=entity_id,name=state.name,before=before,requested=value,after=None,status="pending",restore_id=restore_id)
+            await journal.put(event)
+            await hass.services.async_call(domain, service, payload, blocking=True)
+            for _ in range(10):
+                await asyncio.sleep(.5)
+                current = hass.states.get(entity_id)
+                actual = current.state if current else None
+                event["after"] = actual
+                try:
+                    matched = float(actual) == float(value) if domain == "number" else actual == value
+                except (TypeError, ValueError):
+                    matched = False
+                if matched:
+                    event["status"] = "state_verified"
+                    break
+            if event["status"] != "state_verified":
+                event["status"] = "unconfirmed"
+            await journal.put(event)
+            connection.send_result(msg["id"], event)
+    except Exception as exc:
+        if event is not None:
+            event["status"] = "unconfirmed"
+            try:
+                await journal.put(event)
+            except Exception:
+                logging.getLogger(__name__).exception("Configuration journal unavailable")
+        connection.send_error(msg["id"], "configuration_error", str(exc))
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Register the panel and initialize independent persistent history."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -217,6 +305,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
         websocket_api.async_register_command(hass, websocket_configuration_history)
+        websocket_api.async_register_command(hass, websocket_configuration_entity)
         websocket_api.async_register_command(hass, websocket_scan_start)
         websocket_api.async_register_command(hass, websocket_scan_status)
         websocket_api.async_register_command(hass, websocket_scan_cancel)
