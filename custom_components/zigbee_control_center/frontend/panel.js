@@ -276,15 +276,34 @@ class ZCCPanel extends LitElement {
  async reconfigureZha(d) {
    if(!this.admin||this._configBusy||d.status==='offline')return;
    if(!confirm('Richiedere a ZHA una nuova intervista e riconfigurazione del dispositivo '+d.name+'?'))return;
-   this._configBusy=true;this._zcl={...this._zcl,reconfigure:'Richiesta in corso…'};this.requestUpdate();
-   try{await reconfigureZhaDevice(this._hass,d.id);this._zcl={...this._zcl,reconfigure:'Richiesta inviata a ZHA. Il completamento dipende dalla raggiungibilità del dispositivo.'};}
-   catch(e){this._zcl={...this._zcl,error:String(e.message||e)};}
+   this._configBusy=true;this._zcl={...this._zcl,reconfigure:'Avvio riconfigurazione ZHA…',reporting:[]};this.requestUpdate();
+   let unsubscribe=null,finished=false;
+   const finish=()=>{finished=true;if(unsubscribe){unsubscribe();unsubscribe=null;}if(this._zcl?.id===d.id){this._zcl={...this._zcl,reconfigure:'Riconfigurazione completata da ZHA.'};this.requestUpdate();}};
+   try{
+     unsubscribe=await reconfigureZhaDevice(this._hass,d.id,message=>{
+       if(this._zcl?.id!==d.id)return;
+       if(message?.type==='zha_channel_configure_reporting'){
+         const item=message.zha_channel_msg_data||{};
+         const attrs=Array.isArray(item.attributes)?item.attributes:[];
+         this._zcl={...this._zcl,reporting:[...(this._zcl.reporting||[]),{cluster:item.cluster_name||String(item.cluster_id),cluster_id:item.cluster_id,attributes:attrs}]};
+       }else if(message?.type==='zha_channel_bind'){
+         const item=message.zha_channel_msg_data||{};
+         this._zcl={...this._zcl,reporting:[...(this._zcl.reporting||[]),{cluster:item.cluster_name||String(item.cluster_id),cluster_id:item.cluster_id,bindSuccess:item.success}]};
+       }else if(message?.type==='zha_channel_cfg_done'){finish();return;}
+       this.requestUpdate();
+     });
+     if(finished&&unsubscribe){unsubscribe();unsubscribe=null;}
+     this._zcl={...this._zcl,reconfigure:'Riconfigurazione avviata. Attendo gli esiti di binding e reporting…'};
+     this._zclReconfigureUnsubscribe=unsubscribe;
+     if(this._zclReconfigureTimer)clearTimeout(this._zclReconfigureTimer);
+     this._zclReconfigureTimer=setTimeout(()=>{if(this._zcl?.id===d.id&&this._zcl.reconfigure?.includes('Attendo')){this._zcl={...this._zcl,reconfigure:'Timeout: ZHA non ha comunicato il completamento. Il dispositivo potrebbe essere addormentato o fuori portata.'};this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;this.requestUpdate();}},120000);
+   }catch(e){this._zcl={...this._zcl,error:String(e.message||e)};this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;}
    finally{this._configBusy=false;this.requestUpdate();}
  }
  zclView(d) {
    const z=this._zcl?.id===d.id?this._zcl:{};
    const c=z.cluster;
-   return html`<cc-ha-card class="cc-card"><h2>Attributi ZCL e reporting</h2><p class="cc-caption">I cluster e gli attributi elencati provengono dal modello ZHA. La lettura interroga il dispositivo; la scrittura usa l’azione ufficiale ZHA. Per dispositivi a batteria, risvegliali prima dell’operazione. La riconfigurazione richiede a ZHA di ripetere intervista e configurazione automatica previste dal dispositivo e dalla sua quirk: non imposta intervalli min/max personalizzati.</p><div class="z-actions"><button ?disabled=${!this.admin||z.loading||this._configBusy} @click=${()=>this.loadClusters(d)}>Rileva cluster</button><button ?disabled=${!this.admin||this._configBusy||d.status==='offline'} @click=${()=>this.reconfigureZha(d)}>Riconfigura ZHA / reporting standard</button></div>${z.loading?'Caricamento…':nothing}${z.error?html`<p class="bad">${z.error}</p>`:nothing}${z.success?html`<p class="ok">${z.success}</p>`:nothing}${z.reconfigure?html`<p>${z.reconfigure}</p>`:nothing}${(z.clusters||[]).map(cluster=>html`<div class="z-setting"><span>${cluster.name||'Cluster'} · ID ${cluster.id} · EP ${cluster.endpoint_id} · ${cluster.type}</span><button ?disabled=${z.loading||this._configBusy} @click=${()=>this.loadAttributes(d,cluster)}>Attributi</button></div>`)}${c?html`<h3>${c.name||'Cluster'} · ${c.id}</h3>${(z.attributes||[]).map(a=>{const current=z.values?.[String(a.id)];return html`<div class="z-setting"><div><strong>${a.name||'Attributo'}</strong><small>ID ${a.id} · Valore: ${current??'non letto'}</small></div><div class="z-actions"><button ?disabled=${this._configBusy||!this.admin} @click=${()=>this.readZclAttribute(d,c,a)}>${z.reading===String(a.id)?'Lettura…':'Leggi'}</button><input type="number" step="1" aria-label=${'Valore '+(a.name||a.id)} value=${current??''} data-zcl-attribute=${a.id} ?disabled=${this._configBusy||!this.admin||d.status==='offline'}><button ?disabled=${this._configBusy||!this.admin||d.status==='offline'} @click=${ev=>this.writeZclAttribute(d,c,a,ev.currentTarget.parentElement.querySelector('[data-zcl-attribute]').value)}>Scrivi</button></div></div>`;})`:nothing}</cc-ha-card>`;
+   return html`<cc-ha-card class="cc-card"><h2>Attributi ZCL e reporting</h2><p class="cc-caption">I cluster e gli attributi elencati provengono dal modello ZHA. La lettura interroga il dispositivo; la scrittura usa l’azione ufficiale ZHA. Per dispositivi a batteria, risvegliali prima dell’operazione. La riconfigurazione richiede a ZHA di ripetere intervista e configurazione automatica previste dal dispositivo e dalla sua quirk: non imposta intervalli min/max personalizzati.</p><div class="z-actions"><button ?disabled=${!this.admin||z.loading||this._configBusy} @click=${()=>this.loadClusters(d)}>Rileva cluster</button><button ?disabled=${!this.admin||this._configBusy||d.status==='offline'} @click=${()=>this.reconfigureZha(d)}>Riconfigura ZHA / reporting standard</button></div>${z.loading?'Caricamento…':nothing}${z.error?html`<p class="bad">${z.error}</p>`:nothing}${z.success?html`<p class="ok">${z.success}</p>`:nothing}${z.reconfigure?html`<p>${z.reconfigure}</p>`:nothing}${(z.reporting||[]).map(report=>html`<div class="z-setting"><strong>${report.cluster} · ${report.cluster_id}</strong><span>${report.bindSuccess===false?'Binding non riuscito':report.attributes?.length?report.attributes.map(a=>(a.name||a.id)+': '+(a.status||'esito ricevuto')+' · min '+(a.min??'—')+' · max '+(a.max??'—')+' · change '+(a.change??'—')).join(' | '):'Binding completato'}</span></div>`)}${(z.clusters||[]).map(cluster=>html`<div class="z-setting"><span>${cluster.name||'Cluster'} · ID ${cluster.id} · EP ${cluster.endpoint_id} · ${cluster.type}</span><button ?disabled=${z.loading||this._configBusy} @click=${()=>this.loadAttributes(d,cluster)}>Attributi</button></div>`)}${c?html`<h3>${c.name||'Cluster'} · ${c.id}</h3>${(z.attributes||[]).map(a=>{const current=z.values?.[String(a.id)];return html`<div class="z-setting"><div><strong>${a.name||'Attributo'}</strong><small>ID ${a.id} · Valore: ${current??'non letto'}</small></div><div class="z-actions"><button ?disabled=${this._configBusy||!this.admin} @click=${()=>this.readZclAttribute(d,c,a)}>${z.reading===String(a.id)?'Lettura…':'Leggi'}</button><input type="number" step="1" aria-label=${'Valore '+(a.name||a.id)} value=${current??''} data-zcl-attribute=${a.id} ?disabled=${this._configBusy||!this.admin||d.status==='offline'}><button ?disabled=${this._configBusy||!this.admin||d.status==='offline'} @click=${ev=>this.writeZclAttribute(d,c,a,ev.currentTarget.parentElement.querySelector('[data-zcl-attribute]').value)}>Scrivi</button></div></div>`;})`:nothing}</cc-ha-card>`;
  }
  configurationView(d) {
    const items=this.configurationEntities(d);
