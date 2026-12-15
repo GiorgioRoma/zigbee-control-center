@@ -2,7 +2,7 @@
 
 ![Zigbee Control Center](https://raw.githubusercontent.com/GiorgioRoma/zigbee-control-center/main/custom_components/zigbee_control_center/brand/icon.png)
 
-Home Assistant custom integration · **1.0.0-rc.15 development candidate (native reporting controls require Core 2026.10.4, ZHA 2.3.1 and zigpy 2.3.0; other stacks fail closed)** · Shared UI 4.11.0 · MIT
+Home Assistant custom integration · **1.0.0-rc.15 development candidate (native reporting controls require Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2; other stacks fail closed)** · Shared UI 4.11.0 · MIT
 
 Monitor ZHA devices, batteries, observed mesh links and LQI history. Zigbee2MQTT is not supported.
 
@@ -20,7 +20,7 @@ For upgrades do not delete the existing entry. / Per aggiornare non eliminare la
 
 Minimum declared Core version: 2026.10.4. This is a pre-release, not a guarantee of compatibility with all later versions. The panel requires administrator access.
 
-Managed radio scans are deliberately restricted to Core 2026.10.4, ZHA 2.3.1 and zigpy 2.3.0. Other combinations are not certified; inventory reads and radio scans must be tested separately. Do not upgrade Core solely to test this integration.
+Managed radio scans are deliberately restricted to Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2. Other combinations are not certified; inventory reads and radio scans must be tested separately. Do not upgrade Core solely to test this integration.
 
 ## Documentation / Documentazione
 
