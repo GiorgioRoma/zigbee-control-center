@@ -235,7 +235,7 @@ class ZCCPanel extends LitElement {
    if(domain==='number'){const n=Number(value);if(String(value).trim()===''||!Number.isFinite(n)||n<a.min||n>a.max||!Number.isFinite(a.step)||a.step<=0||Math.abs((n-a.min)/a.step-Math.round((n-a.min)/a.step))>1e-6)return;service='set_value';payload.value=n;}
    else if(domain==='select'){if(!a.options?.includes(value))return;service='select_option';payload.option=value;}
    else {if(!['on','off'].includes(value))return;service=value==='on'?'turn_on':'turn_off';}
-   if(!confirm('Modificare '+id+' su '+d.name+'?'))return;
+   if(!await confirmPrompt(this, 'Modificare '+id+' su '+d.name+'?'))return;
    this._configBusy=true;this.requestUpdate();
    try{await this._hass.callService(domain,service,payload);let verified=false;for(let i=0;i<10;i++){await new Promise(resolve=>setTimeout(resolve,500));const actual=this._hass.states[id]?.state;if(domain==='number'?actual!=null&&actual!==''&&Number(actual)===Number(value):actual===value){verified=true;break;}}this.notice=verified?'Stato Home Assistant aggiornato; conferma radio non garantita.':'Modifica inviata, stato non confermato. Risvegliare il dispositivo se necessario.';}catch(err){this.notice=String(err.message||err);}finally{this._configBusy=false;this.requestUpdate();}
  }
@@ -262,8 +262,8 @@ class ZCCPanel extends LitElement {
  }
  async writeZclAttribute(d,c,a,raw) {
    if(!this.admin||this._configBusy||d.status==='offline')return;
-   const value=Number(raw);if(String(raw).trim()===''||!Number.isSafeInteger(value))return alert('Questo editor supporta solo valori interi. Verifica il tipo ZCL prima di scrivere.');
-   if(!confirm('Scrivere il valore '+value+' nell’attributo '+(a.name||a.id)+' del dispositivo '+d.name+'?'))return;
+   const value=Number(raw);if(String(raw).trim()===''||!Number.isSafeInteger(value)){this.notice='Errore: questo editor supporta solo valori interi. Verifica il tipo ZCL prima di scrivere.';this.requestUpdate();return;}
+   if(!await confirmPrompt(this, 'Scrivere il valore '+value+' nell’attributo '+(a.name||a.id)+' del dispositivo '+d.name+'?'))return;
    this._configBusy=true;this.requestUpdate();
    try{
      await writeClusterAttribute(this._hass,{ieee:d.id,endpoint_id:c.endpoint_id,cluster_id:c.id,cluster_type:c.type,attribute:a.id,value});
@@ -276,8 +276,8 @@ class ZCCPanel extends LitElement {
  async configureReportingZcl(d,c,a,minRaw,maxRaw,changeRaw) {
    if(!this.admin||this._configBusy||d.status==='offline')return;
    const min=Number(minRaw),max=Number(maxRaw),change=Number(changeRaw);
-   if(!Number.isInteger(min)||!Number.isInteger(max)||!Number.isInteger(change)||min<0||max<min||max>65535||change<0||change>4294967295)return alert('Valori reporting non validi: min/max 0–65535 secondi; variazione 0–4294967295.');
-   if(!confirm('Configurare il reporting ZCL per '+(a.name||a.id)+' su '+d.name+'?'))return;
+   if(!Number.isInteger(min)||!Number.isInteger(max)||!Number.isInteger(change)||min<0||max<min||max>65535||change<0||change>4294967295){this.notice='Errore: valori reporting non validi. Min/max: 0–65535 secondi; variazione: 0–4294967295.';this.requestUpdate();return;}
+   if(!await confirmPrompt(this, 'Configurare il reporting ZCL per '+(a.name||a.id)+' su '+d.name+'?'))return;
    this._configBusy=true;this.requestUpdate();
    try{
      const result=await this._hass.callWS({type:'zigbee_control_center/configure_reporting',ieee:d.id,endpoint_id:c.endpoint_id,cluster_id:c.id,cluster_type:c.type,attribute_id:a.id,min_interval:min,max_interval:max,reportable_change:change});
@@ -288,7 +288,7 @@ class ZCCPanel extends LitElement {
  }
  async reconfigureZha(d) {
    if(!this.admin||this._configBusy||d.status==='offline')return;
-   if(!confirm('Richiedere a ZHA una nuova intervista e riconfigurazione del dispositivo '+d.name+'?'))return;
+   if(!await confirmPrompt(this, 'Richiedere a ZHA una nuova intervista e riconfigurazione del dispositivo '+d.name+'?'))return;
    this._configBusy=true;this._zcl={...this._zcl,reconfigure:'Avvio riconfigurazione ZHA…',reporting:[]};this.requestUpdate();
    let unsubscribe=null,finished=false;
    const finish=()=>{finished=true;if(this._zclReconfigureTimer){clearTimeout(this._zclReconfigureTimer);this._zclReconfigureTimer=null;}if(unsubscribe){unsubscribe();unsubscribe=null;}this._zclReconfigureUnsubscribe=null;if(this._zcl?.id===d.id){this._zcl={...this._zcl,reconfigure:'Riconfigurazione completata da ZHA.'};this.requestUpdate();}};
@@ -422,7 +422,7 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
       ${this.section!=='devices'&&this.section!=='battery'?html`<p class="cc-caption">Inventario: ${e(fmt(data.updated))}</p>`:nothing}
       ${!avail ? html`${statusNotice(this._loadError ? e(this._loadError) : 'Inventario ZHA non ancora caricato.',this._loadError?"error":"info")}` : this._loadError ? statusNotice('Inventario non aggiornato: '+this._loadError,'warning') : ''}
       ${this._scanConnectionError ? statusNotice('Stato scansione non aggiornato: '+this._scanConnectionError,'warning') : ''}
-      ${this.notice ? html`${statusNotice(this.notice)}` : ''}
+      ${this.notice ? html`${statusNotice(this.notice,this.notice.startsWith('Errore:')?'error':'info')}` : ''}
       ${body}
       ${promptMarkup(this)}
       <cc-ha-dialog @closed=${ev=>detailClosed(ev,()=>{this.selected=""})} id="detail" class="cc-device-dialog" width="large" without-header prevent-scrim-close aria-label="Dettaglio dispositivo" @cancel=${ev=>{ev.preventDefault();this.selected=""}}><div class="cc-detail-content">${detail ? this.detail(detail,data) : nothing}</div></cc-ha-dialog>
