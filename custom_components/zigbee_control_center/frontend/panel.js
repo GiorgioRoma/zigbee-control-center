@@ -212,9 +212,37 @@ class ZCCPanel extends LitElement {
     return links.length ? html`<div class="cc-table-wrap">${diagnosticTable(["Dispositivo", "LQI", "Relazione"],(fragments(links.map(l => [html`${e(data.byId.get(l[key])?.name || l[key])}`,html`${meter(l.lqi)}`,html`${e(technicalLabel(l.relationship,this._hass?.language))}`]))))}</div>` : html`<p class="cc-caption">Nessun dato rilevato da ZHA.</p>`;
   }
 
+
+ configurationEntities(d) {
+   const registry=Object.values(this._hass?.entities||{});
+   const ids=new Set((d.entities||[]).map(x=>typeof x==='string'?x:x.id||x.entity_id));
+   return registry.filter(x=>ids.has(x.entity_id)&&x.entity_category==='config'&&['number','select','switch'].includes(x.entity_id.split('.')[0])).map(x=>({id:x.entity_id,state:this._hass.states[x.entity_id]}));
+ }
+ async applyConfiguration(d,id,value) {
+   if(!this.admin||this._configBusy||d.status==='offline')return;
+   const item=this.configurationEntities(d).find(x=>x.id===id),state=item?.state;
+   if(!state||['unknown','unavailable'].includes(state.state))return;
+   const domain=id.split('.')[0],a=state.attributes;
+   let service,payload={entity_id:id};
+   if(domain==='number'){const n=Number(value);if(String(value).trim()===''||!Number.isFinite(n)||n<a.min||n>a.max||!Number.isFinite(a.step)||a.step<=0||Math.abs((n-a.min)/a.step-Math.round((n-a.min)/a.step))>1e-6)return;service='set_value';payload.value=n;}
+   else if(domain==='select'){if(!a.options?.includes(value))return;service='select_option';payload.option=value;}
+   else {if(!['on','off'].includes(value))return;service=value==='on'?'turn_on':'turn_off';}
+   if(!confirm('Modificare '+id+' su '+d.name+'?'))return;
+   this._configBusy=true;this.requestUpdate();
+   try{await this._hass.callService(domain,service,payload);let verified=false;for(let i=0;i<10;i++){await new Promise(resolve=>setTimeout(resolve,500));const actual=this._hass.states[id]?.state;if(domain==='number'?actual!=null&&actual!==''&&Number(actual)===Number(value):actual===value){verified=true;break;}}this.notice=verified?'Stato Home Assistant aggiornato; conferma radio non garantita.':'Modifica inviata, stato non confermato. Risvegliare il dispositivo se necessario.';}catch(err){this.notice=String(err.message||err);}finally{this._configBusy=false;this.requestUpdate();}
+ }
+ configurationView(d) {
+   const items=this.configurationEntities(d);
+   return html`<cc-ha-card class="cc-card"><h2>Configurazione · ${d.name}</h2><p class="cc-caption">Parametri esposti da ZHA come entità di configurazione. I dispositivi a batteria potrebbero richiedere un risveglio. Il reporting radio non è modificabile da questa schermata.</p>${items.length?items.map(({id,state})=>{const domain=id.split('.')[0],a=state?.attributes||{},disabled=!this.admin||this._configBusy||d.status==='offline'||!state||['unknown','unavailable'].includes(state.state);return html`<div class="z-setting"><span>${a.friendly_name||id} · ${state?.state??'—'} ${a.unit_of_measurement||''}</span><div class="z-actions">${domain==='number'?html`<input aria-label=${id} type="number" min=${a.min} max=${a.max} step=${a.step} .value=${state?.state||''} ?disabled=${disabled}>`:html`<select aria-label=${id} .value=${state?.state||''} ?disabled=${disabled}>${(domain==='select'?a.options||[]:['off','on']).map(v=>html`<option value=${v}>${v}</option>`)}</select>`}<button ?disabled=${disabled} @click=${ev=>this.applyConfiguration(d,id,ev.currentTarget.parentElement.querySelector('input,select').value)}>Applica</button></div></div>`; }):html`<p>Nessuna entità di configurazione compatibile rilevata.</p>`}</cc-ha-card>`;
+ }
+ configurationOverview(data) {
+   const rows=data.devices.filter(d=>this.configurationEntities(d).length);
+   return html`<cc-ha-card class="cc-card"><h2>Configurazioni dispositivi</h2><p class="cc-caption">Dispositivi con parametri esposti da ZHA: ${rows.length}</p>${rows.map(d=>html`<div class="z-setting"><span>${d.name} · ${d.area} · ${this.configurationEntities(d).length} parametri</span><button @click=${()=>{this.go(d.id);this.detailTab='configuration';}}>Configura</button></div>`)}</cc-ha-card>`;
+ }
   detail(d, data) {
-    const tabs = [['general', this.tr('Generale','General')], ['mesh', this.tr('Rete mesh','Mesh network')], ['battery', this.tr('Batteria','Battery')], ['routing', 'Routing'], ['diagnostics', this.tr('Diagnostica','Diagnostics')]];
+    const tabs = [['general', this.tr('Generale','General')], ['mesh', this.tr('Rete mesh','Mesh network')], ['battery', this.tr('Batteria','Battery')], ['routing', 'Routing'], ['configuration', 'Configurazione'], ['diagnostics', this.tr('Diagnostica','Diagnostics')]];
     let body = '';
+    if (this.detailTab === 'configuration') body = this.configurationView(d);
     if (this.detailTab === 'general') body = html`
       <div class="z-groups">
         ${group(this.tr('Dispositivo','Device'), [[this.tr('Produttore','Manufacturer'), d.manufacturer], ['Modello', d.model], ['IEEE', d.id], ['NWK', d.nwk], [this.tr('Tipo','Type'), roleLabel(d.role)], ['Alimentazione', technicalLabel(d.powerSource,this._hass?.language)], ['Area', d.area]])}
@@ -274,7 +302,7 @@ class ZCCPanel extends LitElement {
     if (this.section === 'battery') rows.sort((a, b) => (a.battery ?? 101) - (b.battery ?? 101));
     const options = (values, selected) => fragments(values.map(([key, label]) => html`<option value="${e(key)}" ?selected=${Boolean(selected === key)}>${e(label)}</option>`));
     const disabled = !this.admin || this._busy;
-    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['settings', this.tr('Impostazioni','Settings')]];
+    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['settings', this.tr('Impostazioni','Settings')]];
     let body = '';
 
     if (this.section === 'overview') {
@@ -296,6 +324,7 @@ class ZCCPanel extends LitElement {
       const d = find(this.historyId) || ds[0];
       body = html`<cc-ha-card class="cc-card"><div class="z-head"><h2>${this.tr('Storico LQI','LQI history')}</h2><cc-ha-action id="save-cache-snapshot" ?disabled=${disabled || this._busy || this.scanActive}>Salva campione cache ZHA</cc-ha-action></div><p class="cc-caption">I nuovi campioni sono fotografie della cache, non scansioni radio certificate.</p>${d ? html`<cc-select-v320 class="z-history-select" id="history" .value=${d.id} aria-label="Dispositivo per storico">${options(ds.map(x => [x.id, x.name]), d.id)}</cc-select-v320>${this.chart(data, d.id)}` : html`<p>Nessun dispositivo disponibile.</p>`}<p class="cc-caption">Archivio persistente del Control Center · ${e(this._historyMeta.days_retained ?? 30)} giorni · ${e(this._historyMeta.sample_count ?? data.history.length)} campioni. Importazione legacy: ${e(this._historyMeta.legacy_import?.status || 'in attesa')} (${e(this._historyMeta.legacy_import?.imported ?? 0)} campioni).</p>${this._historyError ? html`<div class="cc-error">${e(this._historyError)}</div>` : ''}</cc-ha-card>`;
     }
+    if (this.section === 'configuration') body = this.configurationOverview(data);
     if (this.section === 'settings') body = html`<cc-ha-card class="cc-card"><h2>Acquisizione ZHA</h2><div class="z-setting"><span>Fonte inventario, stato e diagnostica</span><strong class="ok">ZHA nativo</strong></div><div class="z-setting"><span>Aggiornamento dati mentre la dashboard è aperta</span><strong>Ogni 60 secondi</strong></div><div class="z-setting"><span>Scansione topologia radio</span><cc-ha-action id="scan-settings" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this.tr('Scansiona topologia','Scan topology')}</cc-ha-action>${this.scanControls(false)}</div><div class="z-setting"><span>Scansione automatica</span><strong>${this._scanState.auto_enabled ? 'Attiva' : 'Disattivata'} · ${this._scanState.interval_minutes || 60} min</strong><cc-ha-action id="scan-auto-config" ?disabled=${disabled}>${this.tr('Configura','Configure')}</cc-ha-action></div><div class="z-setting"><span>Ultimo aggiornamento inventario</span><strong>${e(fmt(data.updated))}</strong></div><p class="cc-caption">Le scansioni automatiche funzionano anche a dashboard chiusa. Lo storico acquisisce il LQI in cache al termine della scansione.</p><cc-ha-action @click=${()=>this.navigate("diagnostics")}>${this.tr('Diagnostica e registro scansioni','Diagnostics and scan log')}</cc-ha-action></cc-ha-card>`;
     if (this.section === 'diagnostics') body = html`<cc-ha-action @click=${()=>this.navigate("settings")}>← Impostazioni</cc-ha-action>${this.scanLog()}<cc-ha-action @click=${()=>this.downloadSupport()}>${this.tr('Scarica report di assistenza','Download support report')}</cc-ha-action><div class="z-groups">${group('Sorgente dati', [['Integrazione', 'ZHA'], ['API frontend ZHA', ZHA_API_COMPATIBILITY], ['Inventario', avail ? 'Disponibile' : 'Non disponibile']])}${group('Acquisizione', [['Dispositivi ZHA', ds.length], ['Ultimo aggiornamento', fmt(data.updated)], ['Completamento radio', 'Gestito dal backend']])}${group('Topologia', [['Nodi con vicini', ds.filter(d => d.neighbors.length).length], ['Collegamenti osservati', ds.reduce((n, d) => n + d.neighbors.length, 0)], ['Rotte attive', ds.reduce((n, d) => n + d.routes, 0)]])}${group('Archivio storico', [['Memorizzazione', 'Storage Home Assistant'], ['Campioni', this._historyMeta.sample_count ?? this._history.length], ['Conservazione', `${this._historyMeta.days_retained ?? 30} giorni`], ['Importazione legacy', this._historyMeta.legacy_import?.status || 'In attesa']])}</div>
 ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"error")}` : ''}`;
