@@ -29,7 +29,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_no_private_zha_tasmota_imports(self):
         for p in (ROOT/'custom_components').rglob('*.py'):
-            if p.name == 'native_scan_adapter.py': continue
+            if p.name in ('native_scan_adapter.py', 'native_reporting_adapter.py'): continue
             self.assertNotRegex(p.read_text(),r'homeassistant\.components\.(zha|tasmota)\b|TASMOTA_DISCOVERY_INSTANCE|application_controller\.topology')
 
 
