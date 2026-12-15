@@ -6,7 +6,7 @@ an untested Home Assistant release.
 """
 from __future__ import annotations
 
-from .native_scan_adapter import ensure_supported_versions
+from .native_scan_adapter import ensure_reporting_supported_versions
 
 
 async def configure_reporting(
@@ -21,7 +21,7 @@ async def configure_reporting(
     reportable_change: int,
 ) -> dict:
     """Configure one ZCL attribute's reporting and return the device response."""
-    ensure_supported_versions()
+    ensure_reporting_supported_versions()
 
     if cluster_type != "in":
         raise ValueError("Il reporting ZCL è configurabile sui cluster server (input) del dispositivo")
