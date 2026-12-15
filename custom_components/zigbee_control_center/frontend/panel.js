@@ -487,4 +487,4 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
   }
 }
 
-if (!customElements.get('zcc-panel-v10011')) customElements.define('zcc-panel-v10011', ZCCPanel);
+if (!customElements.get('zcc-panel-v10015')) customElements.define('zcc-panel-v10015', ZCCPanel);
