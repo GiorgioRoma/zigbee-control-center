@@ -36,6 +36,18 @@ Zigbee2MQTT non supportato. La conferma dello stato Home Assistant non equivale 
 
 For upgrades do not delete the existing entry. / Per aggiornare non eliminare la configurazione esistente.
 
+## Dependencies / Dipendenze
+
+| Dependency | Requirement |
+|---|---|
+| Home Assistant Core | Declared minimum 2026.10.4; runtime compatibility must be tested separately |
+| frontend, http, panel_custom | Built-in HA dependencies |
+| ZHA | Configured and running, with a compatible coordinator; necessary for Zigbee functionality |
+| zigpy | Provided by ZHA; do not install or upgrade independently |
+| HACS | Recommended installation/update method; not a runtime dependency |
+
+No extra Python requirements are declared by this integration. ZHA Toolkit is not required. Zigbee2MQTT is not supported. Native managed topology scanning currently checks Core 2026.10.4 / ZHA 2.3.1 / zigpy 2.3.0; custom reporting checks Core 2026.12.2 / ZHA 2.5.2 / zigpy 2.5.2. These are code-level version guards, not hardware certification. No separate Control Center Suite installation is required.
+
 ## Compatibility / Compatibilità
 
 Minimum declared Core version: 2026.10.4. This is a pre-release, not a guarantee of compatibility with all later versions. The panel requires administrator access.
