@@ -249,19 +249,30 @@ class ZCCPanel extends LitElement {
      .map(({id,state,registry})=>({id,state,registry}));
  }
  async applyConfiguration(d,id,value) {
-   if(!this.admin||this._configBusy||d.status==='offline')return;
-   const item=this.configurationEntities(d).find(x=>x.id===id),state=item?.state;
-   if(!state||['unknown','unavailable'].includes(state.state))return;
-   const domain=id.split('.')[0],a=state.attributes;
-   let service,payload={entity_id:id};
-   if(domain==='number'){const n=Number(value);if(String(value).trim()===''||!Number.isFinite(n)||n<a.min||n>a.max||!Number.isFinite(a.step)||a.step<=0||Math.abs((n-a.min)/a.step-Math.round((n-a.min)/a.step))>1e-6)return;service='set_value';payload.value=n;}
-   else if(domain==='select'){if(!a.options?.includes(value))return;service='select_option';payload.option=value;}
-   else {if(!['on','off'].includes(value))return;service=value==='on'?'turn_on':'turn_off';}
-   if(!await confirmPrompt(this, 'Modificare '+id+' su '+d.name+'?'))return;
+   if(!this.admin||this._configBusy||d.status==='offline'||!this.configurationEntities(d).some(x=>x.id===id))return;
+   if(!await confirmPrompt(this,'Modificare '+id+' su '+d.name+'?'))return;
    this._configBusy=true;this.requestUpdate();
-   try{await this._hass.callService(domain,service,payload);let verified=false;for(let i=0;i<10;i++){await new Promise(resolve=>setTimeout(resolve,500));const actual=this._hass.states[id]?.state;if(domain==='number'?actual!=null&&actual!==''&&Number(actual)===Number(value):actual===value){verified=true;break;}}this.notice=verified?'Stato Home Assistant aggiornato; conferma radio non garantita.':'Modifica inviata, stato non confermato. Risvegliare il dispositivo se necessario.';}catch(err){this.notice=String(err.message||err);}finally{this._configBusy=false;this.requestUpdate();}
+   try{const r=await this._hass.callWS({type:'zigbee_control_center/configuration_entity',entity_id:id,value:String(value),confirm:true});this.notice=r.status==='state_verified'?'Stato Home Assistant verificato; conferma radio non garantita.':'Modifica non confermata.';}
+   catch(e){this.notice=String(e.message||e);}
+   finally{this._configBusy=false;this.requestUpdate();}
  }
-
+ async loadConfigurationHistory(){
+   try{this._configurationHistory=await this._hass.callWS({type:'zigbee_control_center/configuration_history'});this._configurationHistoryError='';}
+   catch(e){this._configurationHistoryError=String(e.message||e);}
+   this.requestUpdate();
+ }
+ async restoreConfigurationEvent(e){
+   if(!this.admin||this._configBusy||e.kind!=='entity'||e.status!=='state_verified')return;
+   if(!await confirmPrompt(this,'Ripristinare '+e.entity_id+' da '+e.after+' a '+e.before+'?'))return;
+   this._configBusy=true;this.requestUpdate();
+   try{const r=await this._hass.callWS({type:'zigbee_control_center/configuration_entity',entity_id:e.entity_id,value:e.before,confirm:true,restore_id:e.id});this.notice=r.status==='state_verified'?'Stato Home Assistant ripristinato; conferma radio non garantita.':'Ripristino non confermato.';}
+   catch(err){this.notice=String(err.message||err);}
+   finally{this._configBusy=false;await this.loadConfigurationHistory();}
+ }
+ configurationHistoryView(){
+   const rows=this._configurationHistory||[],fmtValue=v=>v==null?'—':typeof v==='object'?JSON.stringify(v):String(v);
+   return html`<cc-ha-card class="cc-card"><h2>Storico configurazioni</h2><p class="cc-caption">Ultime 500 operazioni registrate dal backend. La conferma dello stato Home Assistant non equivale a una conferma radio. Il reporting non è ripristinabile se il valore precedente non è noto.</p><cc-ha-action @click=${()=>this.loadConfigurationHistory()}>Aggiorna storico</cc-ha-action>${this._configurationHistoryError?html`<p class="bad">${this._configurationHistoryError}</p>`:nothing}${rows.map(e=>html`<div class="z-setting"><div><strong>${e.name||e.ieee} · ${e.entity_id||('Reporting '+e.cluster_id+'/'+e.attribute_id)}</strong><p>${new Date(e.time*1000).toLocaleString()} · Prima: ${fmtValue(e.before)} · Richiesto: ${fmtValue(e.requested)} · Dopo: ${fmtValue(e.after)}</p><small>${({state_verified:'Stato HA verificato',acknowledged:'Conferma ZCL ricevuta',pending:'In corso o interrotto',unconfirmed:'Non confermato'})[e.status]||e.status}</small></div>${e.kind==='entity'&&e.status==='state_verified'?html`<cc-ha-action ?disabled=${this._configBusy||!this.admin} @click=${()=>this.restoreConfigurationEvent(e)}>Ripristina</cc-ha-action>`:nothing}</div>`)}${!rows.length?html`<p>Nessuna operazione registrata. Premi Aggiorna storico.</p>`:nothing}</cc-ha-card>`;
+ }
  async loadClusters(d) {
    this._zclOpen=null;
    const token={id:d.id,loading:true,clusters:[],attributes:[],values:{}};this._zcl=token;this.requestUpdate();
@@ -414,7 +425,7 @@ class ZCCPanel extends LitElement {
  }
  configurationOverview(data) {
    const rows=data.devices.filter(d=>this.configurationEntities(d).length);
-   return html`<cc-ha-card class="cc-card"><h2>Configurazioni dispositivi</h2><p class="cc-caption">Dispositivi con parametri esposti da ZHA: ${rows.length}</p>${rows.map(d=>html`<div class="z-setting"><span>${d.name} · ${d.area} · ${this.configurationEntities(d).length} parametri</span><button @click=${()=>{this.go(d.id);this.detailTab='configuration';}}>Configura</button></div>`)}</cc-ha-card>`;
+   return html`<cc-ha-card class="cc-card"><h2>Configurazioni dispositivi</h2><p class="cc-caption">Dispositivi con parametri esposti da ZHA: ${rows.length}</p>${rows.map(d=>html`<div class="z-setting"><span>${d.name} · ${d.area} · ${this.configurationEntities(d).length} parametri</span><button @click=${()=>{this.go(d.id);this.detailTab='configuration';}}>Configura</button></div>`)}</cc-ha-card>${this.configurationHistoryView()}`;
  }
   detail(d, data) {
     const tabs = [['general', this.tr('Generale','General')], ['mesh', this.tr('Rete mesh','Mesh network')], ['battery', this.tr('Batteria','Battery')], ['routing', 'Routing'], ['configuration', 'Configurazione'], ['diagnostics', this.tr('Diagnostica','Diagnostics')]];
