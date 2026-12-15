@@ -14,6 +14,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 
 from .scan_manager import ScanManager
 from .history_store import ZigbeeHistoryStore
+from .native_reporting_adapter import configure_reporting
 
 DOMAIN = "zigbee_control_center"
 PANEL_PATH = "zigbee-control-center-native"
@@ -104,6 +105,38 @@ async def websocket_scan_cancel(hass, connection, msg):
 
 
 @websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/configure_reporting",
+    probatio.Required("ieee"): str,
+    probatio.Required("endpoint_id"): int,
+    probatio.Required("cluster_id"): int,
+    probatio.Required("cluster_type"): str,
+    probatio.Required("attribute_id"): int,
+    probatio.Required("min_interval"): int,
+    probatio.Required("max_interval"): int,
+    probatio.Required("reportable_change"): int,
+})
+@websocket_api.async_response
+async def websocket_configure_reporting(hass, connection, msg):
+    """Apply one custom ZCL reporting configuration using the pinned ZHA adapter."""
+    try:
+        result = await configure_reporting(
+            hass,
+            msg["ieee"],
+            msg["endpoint_id"],
+            msg["cluster_id"],
+            msg["cluster_type"],
+            msg["attribute_id"],
+            msg["min_interval"],
+            msg["max_interval"],
+            msg["reportable_change"],
+        )
+        connection.send_result(msg["id"], result)
+    except Exception as exc:
+        connection.send_error(msg["id"], "reporting_config_error", str(exc))
+
+
+@websocket_api.require_admin
 @websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/scan/configure", probatio.Required("enabled"): bool, probatio.Required("minutes"): int})
 @websocket_api.async_response
 async def websocket_scan_configure(hass, connection, msg):
@@ -140,6 +173,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if not domain_data.get("websocket_registered"):
         websocket_api.async_register_command(hass, websocket_scan_configure)
+        websocket_api.async_register_command(hass, websocket_configure_reporting)
         websocket_api.async_register_command(hass, websocket_scan_start)
         websocket_api.async_register_command(hass, websocket_scan_status)
         websocket_api.async_register_command(hass, websocket_scan_cancel)
