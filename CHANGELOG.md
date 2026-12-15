@@ -1,3 +1,11 @@
+## 1.0.0-rc.17
+
+- Persistent reporting and configuration-entity journal (last 500 operations).
+- Guarded restoration of ZHA configuration entity state; state verification is not radio confirmation.
+- Reporting restore and direct ZCL audit are not yet implemented.
+- Expanded public feature and dependency documentation.
+- Candidate for hardware testing; not a stable release.
+
 ## 1.0.0-rc.15 (development candidate; not published)
 
 - Correct ZHA native WebSocket endpoints for device clusters, attribute metadata and live attribute reads.
