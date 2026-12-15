@@ -52,11 +52,15 @@ No extra Python requirements are declared by this integration. ZHA Toolkit is no
 
 Minimum declared Core version: 2026.10.4. This is a pre-release, not a guarantee of compatibility with all later versions. The panel requires administrator access.
 
-Managed radio scans are deliberately restricted to Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2. Other combinations are not certified; inventory reads and radio scans must be tested separately. Do not upgrade Core solely to test this integration.
+Managed radio scans currently require Core 2026.10.4, ZHA 2.3.1 and zigpy 2.3.0; custom reporting requires Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2. Other combinations are not certified; inventory reads and radio scans must be tested separately. Do not upgrade Core solely to test this integration.
 
 ## Screenshot / Dashboard gallery
 
 Le immagini della versione stabile saranno acquisite dalla dashboard effettiva con dati dimostrativi o anonimizzati. / Stable-release screenshots will use the actual dashboard with demo or anonymized data.
+
+## Control Center Suite
+
+Installazione indipendente: [Tasmota Control Center](https://github.com/GiorgioRoma/tasmota-control-center).
 
 ## Documentation / Documentazione
 
