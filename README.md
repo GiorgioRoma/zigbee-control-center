@@ -2,7 +2,7 @@
 
 ![Zigbee Control Center](https://raw.githubusercontent.com/GiorgioRoma/zigbee-control-center/main/custom_components/zigbee_control_center/brand/icon.png)
 
-Home Assistant custom integration · **1.0.0-rc.12 pre-release** · Shared UI 4.9.0 · MIT
+Home Assistant custom integration · **1.0.0-rc.13 pre-release** · Shared UI 4.10.0 · MIT
 
 Monitor ZHA devices, batteries, observed mesh links and LQI history. Zigbee2MQTT is not supported.
 
