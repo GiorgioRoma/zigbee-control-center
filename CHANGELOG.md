@@ -1,3 +1,12 @@
+## 1.0.0-rc.15 (development candidate; not published)
+
+- Correct ZHA native WebSocket endpoints for device clusters, attribute metadata and live attribute reads.
+- Numeric ZCL attribute writes through the documented `zha.set_zigbee_cluster_attribute` action, followed by a fresh read-back.
+- Device reconfiguration subscribes to ZHA binding and reporting result events; displays configured min/max/change values and completion state.
+- Added discovery of configuration-category entity registry entries and controls for supported number/select/switch entities.
+- Reporting is re-applied through ZHA's device reconfiguration/quirk; arbitrary custom reporting intervals are not exposed by ZHA's supported public action API.
+- Shared UI 4.11.0. No release tag created; Home Assistant device-level validation remains pending.
+
 ## 1.0.0-rc.5
 
 - Mobile inventory diagnostics, firmware availability filters, compact controls and unpaginated inventory.
