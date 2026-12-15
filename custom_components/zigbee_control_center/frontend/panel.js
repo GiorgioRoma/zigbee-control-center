@@ -73,7 +73,7 @@ class ZCCPanel extends LitElement {
   disconnectedCallback() {
     finishPrompt(this,false);
     super.disconnectedCallback();
-    this._scanLoop?.stop();this._inventoryLoop?.stop();
+    this._scanLoop?.stop();this._inventoryLoop?.stop();if(this._zclReconfigureTimer)clearTimeout(this._zclReconfigureTimer);this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;
     if (this._topologyTask) window.clearTimeout(this._topologyTask);
     this._topologyTask = null;
   }
@@ -293,10 +293,9 @@ class ZCCPanel extends LitElement {
        this.requestUpdate();
      });
      if(finished&&unsubscribe){unsubscribe();unsubscribe=null;}
-     this._zcl={...this._zcl,reconfigure:'Riconfigurazione avviata. Attendo gli esiti di binding e reporting…'};
-     this._zclReconfigureUnsubscribe=unsubscribe;
+     if(!finished){this._zcl={...this._zcl,reconfigure:'Riconfigurazione avviata. Attendo gli esiti di binding e reporting…'};this._zclReconfigureUnsubscribe=unsubscribe;
      if(this._zclReconfigureTimer)clearTimeout(this._zclReconfigureTimer);
-     this._zclReconfigureTimer=setTimeout(()=>{if(this._zcl?.id===d.id&&this._zcl.reconfigure?.includes('Attendo')){this._zcl={...this._zcl,reconfigure:'Timeout: ZHA non ha comunicato il completamento. Il dispositivo potrebbe essere addormentato o fuori portata.'};this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;this.requestUpdate();}},120000);
+     this._zclReconfigureTimer=setTimeout(()=>{if(this._zcl?.id===d.id&&this._zcl.reconfigure?.includes('Attendo')){this._zcl={...this._zcl,reconfigure:'Timeout: ZHA non ha comunicato il completamento. Il dispositivo potrebbe essere addormentato o fuori portata.'};this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;this.requestUpdate();}},120000);}
    }catch(e){this._zcl={...this._zcl,error:String(e.message||e)};this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;}
    finally{this._configBusy=false;this.requestUpdate();}
  }
