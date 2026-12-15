@@ -2,7 +2,7 @@ import './cc-lit-advanced.js';
 import { LitElement, html, nothing, unsafeCSS } from './cc-lit-runtime.js';
 import { uiCss, displayText as e, menuMarkup, toggleMenu, metric, UI_VERSION, fragments ,searchField,nativeSurfaceCss,syncDetailDialog,detailClosed,finalResponsiveCss,ux3Css,mobile4Css,mobileNavCss,mobileFilterCss,mobileDetailCss,haTheme4Css,detail41Css,inventory41Css,polish41Css,polish42Css,areaDisplay,technicalLabel,durationDisplay,deviceIcon,registeredDeviceEntities,diagnosticTable,confirmPrompt,finishPrompt,promptMarkup,loadingIndicator,statusNotice,detailHeader,intervalPrompt,VisiblePoll,boundedRead} from './cc-ui.js';
 import { inventory, samples, statusLabel, roleLabel, fmt } from './zcc-inventory.js';
-import { fetchZhaSnapshot, requestTopologyScan, topologySignature, ZHA_API_COMPATIBILITY } from './zha-adapter.js';
+import { fetchZhaSnapshot, requestTopologyScan, topologySignature, ZHA_API_COMPATIBILITY, fetchDeviceClusters, fetchClusterAttributes, readClusterAttribute, writeClusterAttribute, reconfigureZhaDevice } from './zha-adapter.js';
 
 const HISTORY_GET = 'zigbee_control_center/history/get';
 const HISTORY_MIGRATE = 'zigbee_control_center/history/migrate';
@@ -38,7 +38,7 @@ class ZCCPanel extends LitElement {
     this._zhaDevices = null; this._areas = {}; this._loading = false; this._loadError = '';
     this._inventoryUpdated = null; this._topologyUpdated = null; this._topologyScanning = false;
     this._history = []; this._historyMeta = {}; this._historyError = ''; this._historyLoading = false;
-    this._scanState = {}; this._scanPoll = null; this._refreshTimer = null; this._topologyTask = null; this._loadPromise = null; this._hass = null; this._panel = null;
+    this._entityRegistry=new Map(); this._entityRegistryLoaded=false; this._entityRegistryLoading=null; this._configBusy=false; this._zcl=null; this._scanState = {}; this._scanPoll = null; this._refreshTimer = null; this._topologyTask = null; this._loadPromise = null; this._hass = null; this._panel = null;
   }
 
   set panel(p) { this._panel = p; }
@@ -86,6 +86,7 @@ class ZCCPanel extends LitElement {
     this._loadPromise = (async () => {
       try {
         const snapshot = await boundedRead(fetchZhaSnapshot(this._hass));
+        await this.loadEntityRegistry();
         if(!this.isConnected)return;
         this._zhaDevices = snapshot.devices;
         this._areas = snapshot.areas;
@@ -213,10 +214,17 @@ class ZCCPanel extends LitElement {
   }
 
 
+ async loadEntityRegistry(force=false) {
+   if(!this.admin||!this._hass?.callWS)return;
+   if(this._entityRegistryLoading)return this._entityRegistryLoading;
+   if(this._entityRegistryLoaded&&!force)return;
+   this._entityRegistryLoading=(async()=>{try{const entries=await this._hass.callWS({type:'config/entity_registry/list'});this._entityRegistry=new Map((Array.isArray(entries)?entries:[]).map(x=>[x.entity_id,x]));this._entityRegistryLoaded=true;}catch(_err){this._entityRegistry=new Map();this._entityRegistryLoaded=false;}finally{this._entityRegistryLoading=null;this.requestUpdate();}})();
+   return this._entityRegistryLoading;
+ }
  configurationEntities(d) {
-   const registry=Object.values(this._hass?.entities||{});
-   const ids=new Set((d.entities||[]).map(x=>typeof x==='string'?x:x.id||x.entity_id));
-   return registry.filter(x=>ids.has(x.entity_id)&&x.entity_category==='config'&&['number','select','switch'].includes(x.entity_id.split('.')[0])).map(x=>({id:x.entity_id,state:this._hass.states[x.entity_id]}));
+   return (d.entities||[]).map(e=>{const id=e.id||e.entity_id;const state=this.states[id];const registry=this._entityRegistry.get(id);return {id,state,registry};})
+     .filter(x=>x.id&&['number','select','switch'].includes(x.id.split('.')[0])&&(x.registry?.entity_category==='config'||x.registry?.entity_category==='configuration'||x.state?.attributes?.entity_category==='config'||x.state?.attributes?.entity_category==='configuration'))
+     .map(({id,state,registry})=>({id,state,registry}));
  }
  async applyConfiguration(d,id,value) {
    if(!this.admin||this._configBusy||d.status==='offline')return;
@@ -233,16 +241,50 @@ class ZCCPanel extends LitElement {
  }
 
  async loadClusters(d) {
-   this._zcl={id:d.id,loading:true};this.requestUpdate();
-   try{const result=await this._hass.callWS({type:'zha/device/clusters',ieee:d.id});if(this._zcl?.id!==d.id)return;this._zcl={id:d.id,clusters:Array.isArray(result)?result:result.clusters||[]};}catch(e){this._zcl={id:d.id,error:String(e.message||e)};}this.requestUpdate();
+   const token={id:d.id,loading:true,clusters:[],attributes:[],values:{}};this._zcl=token;this.requestUpdate();
+   try{const clusters=await fetchDeviceClusters(this._hass,d.id);if(this._zcl!==token)return;this._zcl={...token,loading:false,clusters};}
+   catch(e){if(this._zcl===token)this._zcl={...token,loading:false,error:String(e.message||e)};}
+   this.requestUpdate();
  }
  async loadAttributes(d,c) {
-   const token={id:d.id,clusters:this._zcl.clusters,cluster:c,loading:true};this._zcl=token;this.requestUpdate();
-   try{const result=await this._hass.callWS({type:'zha/device/cluster/attributes',ieee:d.id,endpoint_id:c.endpoint_id,cluster_id:c.id??c.cluster_id,cluster_type:c.type??c.cluster_type});if(this._zcl!==token)return;this._zcl={...token,loading:false,attributes:Array.isArray(result)?result:result.attributes||[]};}catch(e){if(this._zcl===token)this._zcl={...token,loading:false,error:String(e.message||e)};}this.requestUpdate();
+   const previous=this._zcl?.id===d.id?this._zcl:{};
+   const token={...previous,id:d.id,cluster:c,loading:true,attributes:[],values:{}};this._zcl=token;this.requestUpdate();
+   try{const attributes=await fetchClusterAttributes(this._hass,d.id,c.endpoint_id,c.id,c.type);if(this._zcl!==token)return;this._zcl={...token,loading:false,attributes};}
+   catch(e){if(this._zcl===token)this._zcl={...token,loading:false,error:String(e.message||e)};}
+   this.requestUpdate();
+ }
+ async readZclAttribute(d,c,a) {
+   if(!this.admin||this._configBusy)return;
+   const key=String(a.id);this._configBusy=true;this._zcl={...this._zcl,reading:key};this.requestUpdate();
+   try{const value=await readClusterAttribute(this._hass,d.id,c.endpoint_id,c.id,c.type,a.id);if(value==null||value==='None')throw new Error('ZHA non ha restituito un valore: il dispositivo potrebbe essere addormentato o non raggiungibile.');this._zcl={...this._zcl,values:{...(this._zcl.values||{}),[key]:String(value)},error:null};}
+   catch(e){this._zcl={...this._zcl,error:String(e.message||e)};}
+   finally{this._configBusy=false;this.requestUpdate();}
+ }
+ async writeZclAttribute(d,c,a,raw) {
+   if(!this.admin||this._configBusy||d.status==='offline')return;
+   const value=Number(raw);if(String(raw).trim()===''||!Number.isSafeInteger(value))return alert('Questo editor supporta solo valori interi. Verifica il tipo ZCL prima di scrivere.');
+   if(!confirm('Scrivere il valore '+value+' nell’attributo '+(a.name||a.id)+' del dispositivo '+d.name+'?'))return;
+   this._configBusy=true;this.requestUpdate();
+   try{
+     await writeClusterAttribute(this._hass,{ieee:d.id,endpoint_id:c.endpoint_id,cluster_id:c.id,cluster_type:c.type,attribute:a.id,value});
+     const verified=await readClusterAttribute(this._hass,d.id,c.endpoint_id,c.id,c.type,a.id);
+     if(String(verified)!==String(value))throw new Error('Scrittura inviata, ma la rilettura non coincide. Valore letto: '+String(verified));
+     this._zcl={...this._zcl,values:{...(this._zcl.values||{}),[String(a.id)]:String(verified)},error:null,success:'Attributo scritto e verificato.'};
+   }catch(e){this._zcl={...this._zcl,error:String(e.message||e)};}
+   finally{this._configBusy=false;this.requestUpdate();}
+ }
+ async reconfigureZha(d) {
+   if(!this.admin||this._configBusy||d.status==='offline')return;
+   if(!confirm('Richiedere a ZHA una nuova intervista e riconfigurazione del dispositivo '+d.name+'?'))return;
+   this._configBusy=true;this._zcl={...this._zcl,reconfigure:'Richiesta in corso…'};this.requestUpdate();
+   try{await reconfigureZhaDevice(this._hass,d.id);this._zcl={...this._zcl,reconfigure:'Richiesta inviata a ZHA. Il completamento dipende dalla raggiungibilità del dispositivo.'};}
+   catch(e){this._zcl={...this._zcl,error:String(e.message||e)};}
+   finally{this._configBusy=false;this.requestUpdate();}
  }
  zclView(d) {
    const z=this._zcl?.id===d.id?this._zcl:{};
-   return html`<cc-ha-card class="cc-card"><h2>Attributi ZCL</h2><p class="cc-caption">Esplorazione delle capacità dichiarate da ZHA. Non implica una lettura radio. Per dispositivi dormienti, risvegliare il dispositivo prima delle operazioni radio.</p><button ?disabled=${!this.admin||z.loading} @click=${()=>this.loadClusters(d)}>Rileva cluster</button>${z.loading?' Caricamento…':''}${z.error?html`<p class="bad">${z.error}</p>`:nothing}${(z.clusters||[]).map(c=>html`<button ?disabled=${z.loading} @click=${()=>this.loadAttributes(d,c)}>${c.name||c.id||c.cluster_id} · EP ${c.endpoint_id}</button>`)}${(z.attributes||[]).map(a=>html`<div class="z-setting"><span>${a.name||a.id}</span><small>ID ${a.id??a.attribute_id??'—'}</small></div>`)}</cc-ha-card>`;
+   const c=z.cluster;
+   return html`<cc-ha-card class="cc-card"><h2>Attributi ZCL e reporting</h2><p class="cc-caption">I cluster e gli attributi elencati provengono dal modello ZHA. La lettura interroga il dispositivo; la scrittura usa l’azione ufficiale ZHA. Per dispositivi a batteria, risvegliali prima dell’operazione. La riconfigurazione richiede a ZHA di ripetere intervista e configurazione automatica previste dal dispositivo e dalla sua quirk: non imposta intervalli min/max personalizzati.</p><div class="z-actions"><button ?disabled=${!this.admin||z.loading||this._configBusy} @click=${()=>this.loadClusters(d)}>Rileva cluster</button><button ?disabled=${!this.admin||this._configBusy||d.status==='offline'} @click=${()=>this.reconfigureZha(d)}>Riconfigura ZHA / reporting standard</button></div>${z.loading?'Caricamento…':nothing}${z.error?html`<p class="bad">${z.error}</p>`:nothing}${z.success?html`<p class="ok">${z.success}</p>`:nothing}${z.reconfigure?html`<p>${z.reconfigure}</p>`:nothing}${(z.clusters||[]).map(cluster=>html`<div class="z-setting"><span>${cluster.name||'Cluster'} · ID ${cluster.id} · EP ${cluster.endpoint_id} · ${cluster.type}</span><button ?disabled=${z.loading||this._configBusy} @click=${()=>this.loadAttributes(d,cluster)}>Attributi</button></div>`)}${c?html`<h3>${c.name||'Cluster'} · ${c.id}</h3>${(z.attributes||[]).map(a=>{const current=z.values?.[String(a.id)];return html`<div class="z-setting"><div><strong>${a.name||'Attributo'}</strong><small>ID ${a.id} · Valore: ${current??'non letto'}</small></div><div class="z-actions"><button ?disabled=${this._configBusy||!this.admin} @click=${()=>this.readZclAttribute(d,c,a)}>${z.reading===String(a.id)?'Lettura…':'Leggi'}</button><input type="number" step="1" aria-label=${'Valore '+(a.name||a.id)} value=${current??''} data-zcl-attribute=${a.id} ?disabled=${this._configBusy||!this.admin||d.status==='offline'}><button ?disabled=${this._configBusy||!this.admin||d.status==='offline'} @click=${ev=>this.writeZclAttribute(d,c,a,ev.currentTarget.parentElement.querySelector('[data-zcl-attribute]').value)}>Scrivi</button></div></div>`;})`:nothing}</cc-ha-card>`;
  }
  configurationView(d) {
    const items=this.configurationEntities(d);
