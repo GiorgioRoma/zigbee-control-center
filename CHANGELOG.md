@@ -5,7 +5,7 @@
 - Device reconfiguration subscribes to ZHA binding and reporting result events; displays configured min/max/change values and completion state.
 - Added discovery of configuration-category entity registry entries and controls for supported number/select/switch entities.
 - Added custom per-attribute ZCL reporting configuration (min/max interval and reportable change) through a version-pinned ZHA/zigpy adapter; the device must be available and the ZCL response must return SUCCESS.
-- Standard ZHA reconfiguration still re-applies quirk/entity-defined reporting; custom reporting operations fail closed outside Core 2026.10.4 / ZHA 2.3.1 / zigpy 2.3.0.
+- Standard ZHA reconfiguration still re-applies quirk/entity-defined reporting; custom reporting operations fail closed outside Core 2026.12.2 / ZHA 2.5.2 / zigpy 2.5.2.
 - Shared UI 4.11.0. No release tag created; Home Assistant device-level validation remains pending.
 
 ## 1.0.0-rc.5
