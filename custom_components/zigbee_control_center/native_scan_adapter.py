@@ -10,6 +10,12 @@ def ensure_supported_versions():
         raise RuntimeError('Versioni ZHA/Core/zigpy non validate per operazioni radio gestite')
 
 
+def ensure_reporting_supported_versions():
+    """Validated version set for the direct ZCL reporting adapter."""
+    from homeassistant.const import __version__
+    if __version__ != '2026.12.2' or version('zha') != '2.5.2' or version('zigpy') != '2.5.2':
+        raise RuntimeError('Reporting ZCL nativo validato solo con Core 2026.12.2, ZHA 2.5.2 e zigpy 2.5.2')
+
 def resolve(hass):
     ensure_supported_versions()
     from homeassistant.components.zha.helpers import get_zha_gateway
