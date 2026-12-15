@@ -231,6 +231,19 @@ class ZCCPanel extends LitElement {
    this._configBusy=true;this.requestUpdate();
    try{await this._hass.callService(domain,service,payload);let verified=false;for(let i=0;i<10;i++){await new Promise(resolve=>setTimeout(resolve,500));const actual=this._hass.states[id]?.state;if(domain==='number'?actual!=null&&actual!==''&&Number(actual)===Number(value):actual===value){verified=true;break;}}this.notice=verified?'Stato Home Assistant aggiornato; conferma radio non garantita.':'Modifica inviata, stato non confermato. Risvegliare il dispositivo se necessario.';}catch(err){this.notice=String(err.message||err);}finally{this._configBusy=false;this.requestUpdate();}
  }
+
+ async loadClusters(d) {
+   this._zcl={id:d.id,loading:true};this.requestUpdate();
+   try{const result=await this._hass.callWS({type:'zha/device/clusters',ieee:d.id});if(this._zcl?.id!==d.id)return;this._zcl={id:d.id,clusters:Array.isArray(result)?result:result.clusters||[]};}catch(e){this._zcl={id:d.id,error:String(e.message||e)};}this.requestUpdate();
+ }
+ async loadAttributes(d,c) {
+   const token={id:d.id,clusters:this._zcl.clusters,cluster:c,loading:true};this._zcl=token;this.requestUpdate();
+   try{const result=await this._hass.callWS({type:'zha/device/cluster/attributes',ieee:d.id,endpoint_id:c.endpoint_id,cluster_id:c.id??c.cluster_id,cluster_type:c.type??c.cluster_type});if(this._zcl!==token)return;this._zcl={...token,loading:false,attributes:Array.isArray(result)?result:result.attributes||[]};}catch(e){if(this._zcl===token)this._zcl={...token,loading:false,error:String(e.message||e)};}this.requestUpdate();
+ }
+ zclView(d) {
+   const z=this._zcl?.id===d.id?this._zcl:{};
+   return html`<cc-ha-card class="cc-card"><h2>Attributi ZCL</h2><p class="cc-caption">Esplorazione delle capacità dichiarate da ZHA. Non implica una lettura radio. Per dispositivi dormienti, risvegliare il dispositivo prima delle operazioni radio.</p><button ?disabled=${!this.admin||z.loading} @click=${()=>this.loadClusters(d)}>Rileva cluster</button>${z.loading?' Caricamento…':''}${z.error?html`<p class="bad">${z.error}</p>`:nothing}${(z.clusters||[]).map(c=>html`<button ?disabled=${z.loading} @click=${()=>this.loadAttributes(d,c)}>${c.name||c.id||c.cluster_id} · EP ${c.endpoint_id}</button>`)}${(z.attributes||[]).map(a=>html`<div class="z-setting"><span>${a.name||a.id}</span><small>ID ${a.id??a.attribute_id??'—'}</small></div>`)}</cc-ha-card>`;
+ }
  configurationView(d) {
    const items=this.configurationEntities(d);
    return html`<cc-ha-card class="cc-card"><h2>Configurazione · ${d.name}</h2><p class="cc-caption">Parametri esposti da ZHA come entità di configurazione. I dispositivi a batteria potrebbero richiedere un risveglio. Il reporting radio non è modificabile da questa schermata.</p>${items.length?items.map(({id,state})=>{const domain=id.split('.')[0],a=state?.attributes||{},disabled=!this.admin||this._configBusy||d.status==='offline'||!state||['unknown','unavailable'].includes(state.state);return html`<div class="z-setting"><span>${a.friendly_name||id} · ${state?.state??'—'} ${a.unit_of_measurement||''}</span><div class="z-actions">${domain==='number'?html`<input aria-label=${id} type="number" min=${a.min} max=${a.max} step=${a.step} .value=${state?.state||''} ?disabled=${disabled}>`:html`<select aria-label=${id} .value=${state?.state||''} ?disabled=${disabled}>${(domain==='select'?a.options||[]:['off','on']).map(v=>html`<option value=${v}>${v}</option>`)}</select>`}<button ?disabled=${disabled} @click=${ev=>this.applyConfiguration(d,id,ev.currentTarget.parentElement.querySelector('input,select').value)}>Applica</button></div></div>`; }):html`<p>Nessuna entità di configurazione compatibile rilevata.</p>`}</cc-ha-card>`;
@@ -242,7 +255,7 @@ class ZCCPanel extends LitElement {
   detail(d, data) {
     const tabs = [['general', this.tr('Generale','General')], ['mesh', this.tr('Rete mesh','Mesh network')], ['battery', this.tr('Batteria','Battery')], ['routing', 'Routing'], ['configuration', 'Configurazione'], ['diagnostics', this.tr('Diagnostica','Diagnostics')]];
     let body = '';
-    if (this.detailTab === 'configuration') body = this.configurationView(d);
+    if (this.detailTab === 'configuration') body = html`${this.configurationView(d)}${this.zclView(d)}`;
     if (this.detailTab === 'general') body = html`
       <div class="z-groups">
         ${group(this.tr('Dispositivo','Device'), [[this.tr('Produttore','Manufacturer'), d.manufacturer], ['Modello', d.model], ['IEEE', d.id], ['NWK', d.nwk], [this.tr('Tipo','Type'), roleLabel(d.role)], ['Alimentazione', technicalLabel(d.powerSource,this._hass?.language)], ['Area', d.area]])}
