@@ -1,5 +1,7 @@
 """Zigbee Control Center backed by ZHA and a persistent local history store."""
 import asyncio
+import time
+import uuid
 import logging
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,7 @@ from homeassistant.components import frontend, panel_custom, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .scan_manager import ScanManager
@@ -119,7 +122,10 @@ async def websocket_scan_cancel(hass, connection, msg):
 @websocket_api.async_response
 async def websocket_configure_reporting(hass, connection, msg):
     """Apply one custom ZCL reporting configuration using the pinned ZHA adapter."""
+    event = dict(id=uuid.uuid4().hex,time=time.time(),kind="reporting",ieee=msg["ieee"],endpoint_id=msg["endpoint_id"],cluster_id=msg["cluster_id"],attribute_id=msg["attribute_id"],before=None,requested={"min":msg["min_interval"],"max":msg["max_interval"],"change":msg["reportable_change"]},status="pending")
+    journal = configuration_journal(hass)
     try:
+        await journal.put(event)
         result = await configure_reporting(
             hass,
             msg["ieee"],
@@ -131,8 +137,16 @@ async def websocket_configure_reporting(hass, connection, msg):
             msg["max_interval"],
             msg["reportable_change"],
         )
+        event["status"] = "acknowledged" if result.get("success") else "unconfirmed"
+        event["after"] = event["requested"] if result.get("success") else None
+        await journal.put(event)
         connection.send_result(msg["id"], result)
     except Exception as exc:
+        event["status"] = "unconfirmed"
+        try:
+            await journal.put(event)
+        except Exception:
+            logging.getLogger(__name__).exception("Configuration journal unavailable")
         connection.send_error(msg["id"], "reporting_config_error", str(exc))
 
 
@@ -150,10 +164,38 @@ async def websocket_scan_configure(hass, connection, msg):
         connection.send_error(msg["id"], "scan_config_error", str(exc))
 
 
+class ConfigurationJournal:
+    """Persistent audit trail of operations performed by this integration."""
+    def __init__(self, hass):
+        self.store = Store(hass, 1, DOMAIN + ".configuration_history", private=True)
+        self.lock = asyncio.Lock()
+
+    async def list(self):
+        async with self.lock:
+            return (await self.store.async_load() or {}).get("records", [])
+
+    async def put(self, row):
+        async with self.lock:
+            rows = (await self.store.async_load() or {}).get("records", [])
+            await self.store.async_save({"records": [dict(row), *[r for r in rows if r["id"] != row["id"]]][:500]})
+
+
+def configuration_journal(hass):
+    return hass.data[DOMAIN]["configuration_journal"]
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/configuration_history"})
+@websocket_api.async_response
+async def websocket_configuration_history(hass, connection, msg):
+    connection.send_result(msg["id"], await configuration_journal(hass).list())
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Register the panel and initialize independent persistent history."""
     domain_data = hass.data.setdefault(DOMAIN, {})
     domain_data.setdefault("history_lock", asyncio.Lock())
+    domain_data.setdefault("configuration_journal", ConfigurationJournal(hass))
     history_store = domain_data.get("history_store")
     if history_store is None:
         history_store = domain_data["history_store"] = ZigbeeHistoryStore(hass)
@@ -174,6 +216,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not domain_data.get("websocket_registered"):
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
+        websocket_api.async_register_command(hass, websocket_configuration_history)
         websocket_api.async_register_command(hass, websocket_scan_start)
         websocket_api.async_register_command(hass, websocket_scan_status)
         websocket_api.async_register_command(hass, websocket_scan_cancel)
