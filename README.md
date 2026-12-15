@@ -2,9 +2,29 @@
 
 ![Zigbee Control Center](https://raw.githubusercontent.com/GiorgioRoma/zigbee-control-center/main/custom_components/zigbee_control_center/brand/icon.png)
 
-Home Assistant custom integration · **1.0.0-rc.16 development candidate (native reporting controls require Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2; other stacks fail closed)** · Shared UI 4.11.0 · MIT
+Home Assistant custom integration · **1.0.0-rc.17 development candidate (native reporting controls require Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2; other stacks fail closed)** · Shared UI 4.11.0 · MIT
 
 Monitor ZHA devices, batteries, observed mesh links and LQI history. Zigbee2MQTT is not supported.
+
+## Funzionalità / Features
+
+| Sezione | Funzionalità |
+|---|---|
+| Panoramica | Disponibilità, anomalie, batterie basse, qualità radio |
+| Inventario ZHA | Ricerca, filtri, aree, ruoli, dettaglio dispositivo, modello e produttore, ultimo contatto |
+| Rete mesh | Collegamenti osservati, topologia, vicini, router, rotte dichiarate e filtri LQI |
+| Radio | LQI diretto e disponibile con fonte, RSSI quando disponibile, storico LQI persistente |
+| Batteria | Percentuale, entità e ultimo aggiornamento quando disponibili |
+| Scansioni | Scansione gestita, pianificazione server, registro, annullamento ove supportato; compatibilità radio limitata |
+| Configurazioni | Entità ZHA number/select/switch di categoria config, validazione e conferma |
+| Attributi ZCL | Cluster per endpoint e direzione, pannelli espandibili, lettura, scrittura intera e rilettura |
+| Reporting | Riconfigurazione standard ZHA, intervalli min/max/change personalizzati su cluster server compatibili |
+| Storico configurazioni (RC17) | Registro persistente per entità e reporting; ripristino condizionato per entità, non per reporting senza precedente noto |
+| Diagnostica | Registro scansioni, report assistenza, dati di disponibilità e topologia |
+| Manutenzione | Rimozione da rete ZHA con conferma, importazione storico legacy |
+| Interfaccia | Tema Home Assistant, desktop e mobile, dialog condivisi, accesso amministratore |
+
+Zigbee2MQTT non supportato. La conferma dello stato Home Assistant non equivale alla conferma radio. 
 
 ## Install / Installazione
 
@@ -21,6 +41,10 @@ For upgrades do not delete the existing entry. / Per aggiornare non eliminare la
 Minimum declared Core version: 2026.10.4. This is a pre-release, not a guarantee of compatibility with all later versions. The panel requires administrator access.
 
 Managed radio scans are deliberately restricted to Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2. Other combinations are not certified; inventory reads and radio scans must be tested separately. Do not upgrade Core solely to test this integration.
+
+## Screenshot / Dashboard gallery
+
+Le immagini della versione stabile saranno acquisite dalla dashboard effettiva con dati dimostrativi o anonimizzati. / Stable-release screenshots will use the actual dashboard with demo or anonymized data.
 
 ## Documentation / Documentazione
 
