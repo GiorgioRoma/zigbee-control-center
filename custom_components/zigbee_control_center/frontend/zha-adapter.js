@@ -75,8 +75,13 @@ export async function readClusterAttribute(hass, ieee, endpointId, clusterId, cl
   return requireCallWS(hass)(payload);
 }
 
-export async function reconfigureZhaDevice(hass, ieee) {
-  return requireCallWS(hass)({ type: 'zha/devices/reconfigure', ieee });
+export async function reconfigureZhaDevice(hass, ieee, callback) {
+  if (!hass?.connection?.subscribeMessage) throw new Error('Canale eventi ZHA non disponibile.');
+  return hass.connection.subscribeMessage(
+    message => callback?.(message),
+    { type: 'zha/devices/reconfigure', ieee },
+    { resubscribe: false },
+  );
 }
 
 export async function writeClusterAttribute(hass, data) {
