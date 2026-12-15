@@ -25,3 +25,13 @@ for(const name of readdirSync(frontendDir)){
  assert.doesNotMatch(code,/(?<![\w$.])(?:window\.)?(?:alert|confirm|prompt)\s*\(/,`Native browser popup API found in ${name}`);
 }
 console.log('PASS: no native alert/confirm/prompt APIs in frontend');
+
+const panel=readFileSync(new URL('../custom_components/zigbee_control_center/frontend/panel.js',import.meta.url),'utf8');
+assert.match(panel,/class="zcl-cluster"/);
+assert.match(panel,/Apri dettagli/);
+assert.match(panel,/Chiudi dettagli/);
+assert.match(panel,/class="zcl-reporting"/);
+assert.match(panel,/Reporting personalizzato non disponibile/);
+assert.doesNotMatch(panel,/Attributi<\/button>/);
+console.log('PASS: ZCL clusters use explicit expandable details and separated reporting controls');
+
