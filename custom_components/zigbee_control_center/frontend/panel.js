@@ -278,7 +278,7 @@ class ZCCPanel extends LitElement {
    if(!confirm('Richiedere a ZHA una nuova intervista e riconfigurazione del dispositivo '+d.name+'?'))return;
    this._configBusy=true;this._zcl={...this._zcl,reconfigure:'Avvio riconfigurazione ZHA…',reporting:[]};this.requestUpdate();
    let unsubscribe=null,finished=false;
-   const finish=()=>{finished=true;if(unsubscribe){unsubscribe();unsubscribe=null;}if(this._zcl?.id===d.id){this._zcl={...this._zcl,reconfigure:'Riconfigurazione completata da ZHA.'};this.requestUpdate();}};
+   const finish=()=>{finished=true;if(this._zclReconfigureTimer){clearTimeout(this._zclReconfigureTimer);this._zclReconfigureTimer=null;}if(unsubscribe){unsubscribe();unsubscribe=null;}this._zclReconfigureUnsubscribe=null;if(this._zcl?.id===d.id){this._zcl={...this._zcl,reconfigure:'Riconfigurazione completata da ZHA.'};this.requestUpdate();}};
    try{
      unsubscribe=await reconfigureZhaDevice(this._hass,d.id,message=>{
        if(this._zcl?.id!==d.id)return;
