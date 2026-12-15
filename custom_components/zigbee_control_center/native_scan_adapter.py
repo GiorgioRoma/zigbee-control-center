@@ -3,10 +3,15 @@ from importlib.metadata import version
 import inspect
 
 
-def resolve(hass):
+def ensure_supported_versions():
+    """Fail closed unless the internal ZHA/zigpy APIs match the tested stack."""
     from homeassistant.const import __version__
     if __version__ != '2026.10.4' or version('zha') != '2.3.1' or version('zigpy') != '2.3.0':
-        raise RuntimeError('Versioni ZHA/Core/zigpy non validate per scansione gestita')
+        raise RuntimeError('Versioni ZHA/Core/zigpy non validate per operazioni radio gestite')
+
+
+def resolve(hass):
+    ensure_supported_versions()
     from homeassistant.components.zha.helpers import get_zha_gateway
     controller = get_zha_gateway(hass).application_controller
     topology = controller.topology
