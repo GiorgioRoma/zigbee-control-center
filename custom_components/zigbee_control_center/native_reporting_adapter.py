@@ -23,8 +23,8 @@ async def configure_reporting(
     """Configure one ZCL attribute's reporting and return the device response."""
     ensure_supported_versions()
 
-    if cluster_type not in ("in", "out"):
-        raise ValueError("Tipo cluster non valido")
+    if cluster_type != "in":
+        raise ValueError("Il reporting ZCL è configurabile sui cluster server (input) del dispositivo")
     if not 1 <= endpoint_id <= 240 or not 0 <= cluster_id <= 0xFFFF:
         raise ValueError("Endpoint o cluster fuori intervallo")
     if not 0 <= attribute_id <= 0xFFFF:
@@ -37,6 +37,7 @@ async def configure_reporting(
         raise ValueError("Variazione reportabile fuori intervallo")
 
     from homeassistant.components.zha.helpers import get_zha_gateway_proxy
+    from zha.zigbee.device import ZigbeeDevice as ZhaZigbeeDevice
     from zigpy.types.named import EUI64
 
     gateway_proxy = get_zha_gateway_proxy(hass)
@@ -44,6 +45,8 @@ async def configure_reporting(
     if device_proxy is None:
         raise ValueError("Dispositivo ZHA non trovato")
     zha_device = device_proxy.device
+    if not isinstance(zha_device, ZhaZigbeeDevice):
+        raise ValueError("Tipo dispositivo non supportato per il reporting ZCL")
     if not zha_device.available:
         raise ValueError("Dispositivo non disponibile: risvegliare il dispositivo a batteria e riprovare")
 
