@@ -18,7 +18,29 @@ const delay = ms => new Promise(resolve => window.setTimeout(resolve, ms));
 
 const css = `
 :host{min-height:100vh}.z-split{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px;align-items:start}.z-split.single{grid-template-columns:1fr}.z-split>.cc-card{margin:0}.z-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:stretch}.z-group{display:block;background:var(--cc-card);border:1px solid var(--cc-border);border-radius:var(--cc-radius);padding:12px;min-width:0}.z-group dl{margin:0}.z-group dl>div{border-top:1px solid var(--cc-border);padding:7px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:2px}.z-group dt{color:var(--cc-muted);font-size:12px}.z-group dd{margin:0;font-weight:500;overflow-wrap:anywhere;min-width:0}.z-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.z-head h2{margin:0}.z-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.z-device,.cc-copy{background:none;border:0;text-align:left;padding:2px;color:var(--cc-accent);min-height:24px}.cc-copy{color:var(--cc-muted);vertical-align:middle}.cc-copy cc-icon-v320{--cc-icon-size:16px}.z-table table{min-width:760px}.z-meter{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.z-track{display:inline-block;width:36px;height:5px;background:var(--cc-border);border-radius:3px;overflow:hidden}.z-track i{display:block;height:100%}.z-meter b{font-weight:500}.z-expand summary{cursor:pointer;color:var(--cc-accent);font-weight:500}.z-expand details[open] summary{margin-bottom:12px}.z-expand pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:300px;overflow:auto}.z-notice{margin:8px 0;padding:10px;border:1px solid var(--cc-border);border-radius:8px}.z-alerts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}.z-alerts .cc-card{margin:0;padding:10px;gap:4px}.z-alerts .cc-card p,.z-alerts .cc-card small{margin:0;line-height:1.35}.z-alerts .cc-card cc-ha-action{color:var(--primary-text-color);font-weight:600;justify-self:start}.z-network{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px}.z-network svg{width:100%;max-height:470px}.z-chart{width:100%;max-height:240px}.z-setting{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid var(--cc-border);padding:12px 0}.z-mini{font-size:12px}.z-mini th,.z-mini td{padding:7px 5px}.z-table .cc-caption{margin-top:8px}.z-tabs{overflow-x:auto;flex-wrap:nowrap}.z-tabs button{white-space:nowrap}.z-history-select{max-width:100%}.z-status-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.z-route-table{font-size:12px}.z-route-table td{white-space:nowrap}.z-test-list{display:grid;gap:7px;margin-top:12px}.z-test-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2fr) auto;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--cc-border)}.z-test-row small{color:var(--cc-muted)}.z-test-actions{display:flex;gap:8px;flex-wrap:wrap}.z-test-summary{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.z-test-summary span{padding:5px 9px;border:1px solid var(--cc-border);border-radius:8px}@media(max-width:700px){.z-test-row{grid-template-columns:1fr auto;gap:4px}.z-test-row small{grid-column:1/-1}}
-@media(max-width:1250px){.z-split{grid-template-columns:1fr}.z-groups{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:800px){.z-network{grid-template-columns:1fr}.z-groups{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.z-groups{grid-template-columns:1fr}.z-head{align-items:flex-start}.z-table table{min-width:720px}}`;
+@media(max-width:1250px){.z-split{grid-template-columns:1fr}.z-groups{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:800px){.z-network{grid-template-columns:1fr}.z-groups{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.z-groups{grid-template-columns:1fr}.z-head{align-items:flex-start}.z-table table{min-width:720px}}
+.zcl-cluster-card{margin:8px 0!important;padding:0!important;overflow:hidden}
+.zcl-cluster>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;cursor:pointer}
+.zcl-cluster>summary::-webkit-details-marker{display:none}
+.zcl-cluster-title{display:grid;gap:4px;min-width:0}
+.zcl-cluster-title strong{overflow-wrap:anywhere}
+.zcl-cluster-title small{color:var(--cc-muted)}
+.zcl-disclosure{display:inline-flex;align-items:center;gap:8px;white-space:nowrap;color:var(--cc-accent);font-weight:600}
+.zcl-disclosure .when-open{display:none}
+.zcl-cluster[open] .zcl-disclosure .when-open{display:inline}
+.zcl-cluster[open] .zcl-disclosure .when-closed{display:none}
+.zcl-cluster[open] .zcl-disclosure cc-icon-v320{transform:rotate(180deg)}
+.zcl-cluster-body{padding:0 14px 14px}
+.zcl-attribute{display:grid;gap:12px;border-top:1px solid var(--cc-border);padding:14px 0}
+.zcl-attribute__head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.zcl-attribute__head small{color:var(--cc-muted)}
+.zcl-attribute__actions{display:grid;grid-template-columns:auto minmax(100px,1fr) auto;gap:8px;align-items:center}
+.zcl-reporting{display:grid;grid-template-columns:repeat(3,minmax(110px,1fr)) auto;gap:8px;align-items:end}
+.zcl-reporting label{display:grid;gap:5px;font-size:12px;color:var(--cc-muted);min-width:0}
+.zcl-reporting input,.zcl-attribute__actions input{min-width:0;width:100%;max-width:none}
+.zcl-help{font-size:12px;color:var(--cc-muted);margin:0}
+@media(max-width:700px){.zcl-attribute__actions{grid-template-columns:auto minmax(0,1fr) auto}.zcl-reporting{grid-template-columns:repeat(2,minmax(0,1fr))}.zcl-reporting button{grid-column:1/-1}.zcl-disclosure{font-size:12px}}
+`;
 
 class ZCCPanel extends LitElement {
   static styles = unsafeCSS(uiCss + nativeSurfaceCss + finalResponsiveCss + css + `.z-scan-spinner{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:z-spin 1s linear infinite}@keyframes z-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.z-scan-spinner{animation:none}}` + ux3Css + mobile4Css + mobileNavCss + mobileFilterCss + mobileDetailCss + haTheme4Css + detail41Css + inventory41Css + polish41Css + polish42Css + ` .z-priority-list{display:grid;gap:6px}.z-priority-row{display:flex;align-items:center;gap:10px;width:100%;text-align:left;background:var(--card-background-color);color:var(--primary-text-color);border:1px solid var(--divider-color);border-radius:12px;padding:10px;cursor:pointer;box-sizing:border-box;font:inherit}.z-priority-content{flex:1;min-width:0;display:grid;gap:4px}.z-priority-line{display:flex;justify-content:space-between;align-items:baseline;gap:8px}.z-priority-line strong{font-size:14px;overflow-wrap:anywhere}.z-priority-line>span:last-child{text-align:right}.z-priority-meta{font-size:12px;color:var(--secondary-text-color);overflow-wrap:anywhere}.z-critical{color:var(--error-color)}.z-warning{color:var(--warning-color,#e5ac40)}.z-priority-row:focus-visible{outline:2px solid var(--primary-color)}.z-head cc-ha-action{border:1px solid var(--divider-color);border-radius:8px;color:var(--primary-color)} ` + `@media(min-width:601px){.cc-device-dialog .detailfooter-left details.cc-more{display:contents!important}.cc-device-dialog .cc-more>summary{display:none!important}.cc-device-dialog .cc-more>div,.cc-device-dialog .cc-more[open]>div{display:flex!important;position:static!important;flex-direction:row!important;align-items:center!important;width:auto!important;max-width:none!important;padding:0!important;border:0!important;box-shadow:none!important;background:transparent!important;gap:8px}.cc-device-dialog .detailfooter-left{flex-wrap:wrap!important}.cc-device-dialog .cc-more>div>cc-ha-action{border:1px solid var(--divider-color);border-radius:8px;min-height:44px;color:var(--primary-text-color)}}.mqtt-monitor-grid{grid-template-columns:repeat(4,minmax(0,1fr))!important}@media(max-width:600px){.mqtt-monitor-grid{grid-template-columns:repeat(2,minmax(0,1fr))!important}}`);
@@ -241,6 +263,7 @@ class ZCCPanel extends LitElement {
  }
 
  async loadClusters(d) {
+   this._zclOpen=null;
    const token={id:d.id,loading:true,clusters:[],attributes:[],values:{}};this._zcl=token;this.requestUpdate();
    try{const clusters=await fetchDeviceClusters(this._hass,d.id);if(this._zcl!==token)return;this._zcl={...token,loading:false,clusters};}
    catch(e){if(this._zcl===token)this._zcl={...token,loading:false,error:String(e.message||e)};}
@@ -312,11 +335,79 @@ class ZCCPanel extends LitElement {
    }catch(e){this._zcl={...this._zcl,error:String(e.message||e)};this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;}
    finally{this._configBusy=false;this.requestUpdate();}
  }
+
  zclView(d) {
    const z=this._zcl?.id===d.id?this._zcl:{};
    const c=z.cluster;
-   return html`<cc-ha-card class="cc-card"><h2>Attributi ZCL e reporting</h2><p class="cc-caption">I cluster e gli attributi elencati provengono dal modello ZHA. La lettura interroga il dispositivo; la scrittura usa l’azione ufficiale ZHA. Per dispositivi a batteria, risvegliali prima dell’operazione. La riconfigurazione richiede a ZHA di ripetere intervista e configurazione automatica previste dal dispositivo e dalla sua quirk: non imposta intervalli min/max personalizzati.</p><div class="z-actions"><button ?disabled=${!this.admin||z.loading||this._configBusy} @click=${()=>this.loadClusters(d)}>Rileva cluster</button><button ?disabled=${!this.admin||this._configBusy||d.status==='offline'} @click=${()=>this.reconfigureZha(d)}>Riconfigura ZHA / reporting standard</button></div>${z.loading?'Caricamento…':nothing}${z.error?html`<p class="bad">${z.error}</p>`:nothing}${z.success?html`<p class="ok">${z.success}</p>`:nothing}${z.reconfigure?html`<p>${z.reconfigure}</p>`:nothing}${(z.reporting||[]).map(report=>html`<div class="z-setting"><strong>${report.cluster} · ${report.cluster_id}</strong><span>${report.bindSuccess===false?'Binding non riuscito':report.attributes?.length?report.attributes.map(a=>(a.name||a.id)+': '+(a.status||'esito ricevuto')+' · min '+(a.min??'—')+' · max '+(a.max??'—')+' · change '+(a.change??'—')).join(' | '):'Binding completato'}</span></div>`)}${(z.clusters||[]).map(cluster=>html`<div class="z-setting"><span>${cluster.name||'Cluster'} · ID ${cluster.id} · EP ${cluster.endpoint_id} · ${cluster.type}</span><button ?disabled=${z.loading||this._configBusy} @click=${()=>this.loadAttributes(d,cluster)}>Attributi</button></div>`)}${c?html`<h3>${c.name||'Cluster'} · ${c.id}</h3>${(z.attributes||[]).map(a=>{const current=z.values?.[String(a.id)];return html`<div class="z-setting"><div><strong>${a.name||'Attributo'}</strong><small>ID ${a.id} · Valore: ${current??'non letto'}</small></div><div class="z-actions"><button ?disabled=${this._configBusy||!this.admin} @click=${()=>this.readZclAttribute(d,c,a)}>${z.reading===String(a.id)?'Lettura…':'Leggi'}</button><input type="number" step="1" aria-label=${'Valore '+(a.name||a.id)} value=${current??''} data-zcl-attribute=${a.id} ?disabled=${this._configBusy||!this.admin||d.status==='offline'}><button ?disabled=${this._configBusy||!this.admin||d.status==='offline'} @click=${ev=>this.writeZclAttribute(d,c,a,ev.currentTarget.parentElement.querySelector('[data-zcl-attribute]').value)}>Scrivi</button></div><div class="z-actions" style="flex-wrap:wrap"><label>Reporting min (s) <input type="number" min="0" max="65535" step="1" data-report-min></label><label>max (s) <input type="number" min="0" max="65535" step="1" data-report-max></label><label>variazione (unità attributo; 0 per discreti) <input type="number" min="0" max="4294967295" step="1" data-report-change></label><button ?disabled=${this._configBusy||!this.admin||d.status==='offline'||c.type!=='in'} @click=${ev=>{const row=ev.currentTarget.parentElement;this.configureReportingZcl(d,c,a,row.querySelector('[data-report-min]').value,row.querySelector('[data-report-max]').value,row.querySelector('[data-report-change]').value);}}>Configura reporting</button></div></div>`;})}`:nothing}</cc-ha-card>`;
+   const isSelected=cluster=>Boolean(c&&String(c.id)===String(cluster.id)&&String(c.endpoint_id)===String(cluster.endpoint_id)&&String(c.type)===String(cluster.type));
+   const attributeView=a=>{
+     const current=z.values?.[String(a.id)];
+     return html`<section class="zcl-attribute">
+      <div class="zcl-attribute__head">
+       <div><strong>${a.name||'Attributo'}</strong><br><small>ID ${a.id} · Valore: ${current??'non letto'}</small></div>
+      </div>
+      <div class="zcl-attribute__actions">
+       <button ?disabled=${this._configBusy||!this.admin} @click=${()=>this.readZclAttribute(d,c,a)}>${z.reading===String(a.id)?'Lettura…':'Leggi valore'}</button>
+       <input type="number" step="1" aria-label=${'Nuovo valore '+(a.name||a.id)} .value=${current??''} data-zcl-attribute=${a.id} ?disabled=${this._configBusy||!this.admin||d.status==='offline'}>
+       <button ?disabled=${this._configBusy||!this.admin||d.status==='offline'} @click=${ev=>{const row=ev.currentTarget.closest('.zcl-attribute');this.writeZclAttribute(d,c,a,row.querySelector('[data-zcl-attribute]').value);}}>Scrivi</button>
+      </div>
+      ${c.type==='in'?html`
+       <div class="zcl-reporting">
+        <label>Minimo (secondi)<input type="number" min="0" max="65535" step="1" data-report-min ?disabled=${this._configBusy||!this.admin||d.status==='offline'}></label>
+        <label>Massimo (secondi)<input type="number" min="0" max="65535" step="1" data-report-max ?disabled=${this._configBusy||!this.admin||d.status==='offline'}></label>
+        <label>Variazione<input type="number" min="0" max="4294967295" step="1" data-report-change ?disabled=${this._configBusy||!this.admin||d.status==='offline'}></label>
+        <button ?disabled=${this._configBusy||!this.admin||d.status==='offline'} @click=${ev=>{const row=ev.currentTarget.closest('.zcl-attribute');this.configureReportingZcl(d,c,a,row.querySelector('[data-report-min]').value,row.querySelector('[data-report-max]').value,row.querySelector('[data-report-change]').value);}}>Configura reporting</button>
+       </div>
+       <p class="zcl-help">Minimo e massimo sono espressi in secondi. La variazione usa l’unità dell’attributo; per valori discreti inserire 0.</p>
+      `:html`<p class="zcl-help">Reporting personalizzato non disponibile: questo è un cluster di uscita (out).</p>`}
+     </section>`;
+   };
+   return html`<cc-ha-card class="cc-card">
+    <div class="z-head"><h2>Attributi ZCL e reporting</h2><span class="cc-caption">${(z.clusters||[]).length} cluster rilevati</span></div>
+    <p class="cc-caption">Apri un cluster per visualizzare i suoi attributi. Ogni pannello può essere aperto o chiuso selezionando la relativa intestazione. La lettura interroga il dispositivo; la scrittura usa l’azione ufficiale ZHA e verifica il valore rileggendolo. Per i dispositivi a batteria può essere necessario risvegliarli prima dell’operazione.</p>
+    <div class="z-actions">
+     <button ?disabled=${!this.admin||z.loading||this._configBusy} @click=${()=>this.loadClusters(d)}>Rileva cluster</button>
+     <button ?disabled=${!this.admin||this._configBusy||d.status==='offline'} @click=${()=>this.reconfigureZha(d)}>Riconfigura ZHA / reporting standard</button>
+    </div>
+    ${z.loading&&!z.clusters?.length?html`<p class="cc-caption">Rilevamento cluster in corso…</p>`:nothing}
+    ${z.error&&!c?html`<p class="bad">${z.error}</p>`:nothing}
+    ${z.success?html`<p class="ok">${z.success}</p>`:nothing}
+    ${z.reconfigure?html`<p>${z.reconfigure}</p>`:nothing}
+    ${(z.reporting||[]).map(report=>html`<div class="z-setting"><strong>${report.cluster} · ${report.cluster_id}</strong><span>${report.bindSuccess===false?'Binding non riuscito':report.attributes?.length?report.attributes.map(a=>(a.name||a.id)+': '+(a.status||'esito ricevuto')+' · min '+(a.min??'—')+' · max '+(a.max??'—')+' · change '+(a.change??'—')).join(' | '):'Binding completato'}</span></div>`)}
+    <div class="zcl-clusters">
+     ${(z.clusters||[]).map(cluster=>{
+       const key=String(cluster.endpoint_id)+':'+String(cluster.id)+':'+String(cluster.type);
+       const selected=isSelected(cluster);
+       return html`<cc-ha-card class="cc-card zcl-cluster-card">
+        <details class="zcl-cluster" data-key=${key} ?open=${this._zclOpen===key} @toggle=${ev=>{
+          if(ev.currentTarget.open){
+            this._zclOpen=key;
+            if(!selected)this.loadAttributes(d,cluster);
+          }else if(this._zclOpen===key){
+            this._zclOpen=null;
+            this.requestUpdate();
+          }
+        }}>
+         <summary>
+          <span class="zcl-cluster-title"><strong>${cluster.name||'Cluster'}</strong><small>Cluster ID ${cluster.id} · Endpoint ${cluster.endpoint_id} · ${cluster.type==='in'?'Ingresso (in)':'Uscita (out)'}</small></span>
+          <span class="zcl-disclosure"><span class="when-closed">Apri dettagli</span><span class="when-open">Chiudi dettagli</span>${icon('chevron-down')}</span>
+         </summary>
+         <div class="zcl-cluster-body">
+          ${!selected?html`<p class="cc-caption">Apri il pannello per caricare gli attributi da ZHA.</p>`:nothing}
+          ${selected&&z.loading?html`<p class="cc-caption">Caricamento attributi del cluster…</p>`:nothing}
+          ${selected&&z.error?html`<p class="bad">${z.error}</p>`:nothing}
+          ${selected&&!z.loading&&!z.error&&z.attributes?.length?z.attributes.map(attributeView):nothing}
+          ${selected&&!z.loading&&!z.error&&!z.attributes?.length?html`<p class="cc-caption">ZHA non ha restituito attributi per questo cluster.</p>`:nothing}
+         </div>
+        </details>
+       </cc-ha-card>`;
+     })}
+    </div>
+    ${!z.loading&&!(z.clusters||[]).length?html`<p class="cc-caption">Nessun cluster caricato. Seleziona “Rileva cluster” per interrogare ZHA.</p>`:nothing}
+    <p class="cc-caption">Direzione cluster: <b>Ingresso (in)</b> = il dispositivo espone il cluster; <b>Uscita (out)</b> = il dispositivo utilizza il cluster per inviare comandi. Il reporting personalizzato è proposto solo per i cluster di ingresso.</p>
+   </cc-ha-card>`;
  }
+
  configurationView(d) {
    const items=this.configurationEntities(d);
    return html`<cc-ha-card class="cc-card"><h2>Configurazione · ${d.name}</h2><p class="cc-caption">Parametri esposti da ZHA come entità di configurazione. I dispositivi a batteria potrebbero richiedere un risveglio. Per attributi e reporting ZCL usa la sezione dedicata sottostante.</p>${items.length?items.map(({id,state})=>{const domain=id.split('.')[0],a=state?.attributes||{},disabled=!this.admin||this._configBusy||d.status==='offline'||!state||['unknown','unavailable'].includes(state.state);return html`<div class="z-setting"><span>${a.friendly_name||id} · ${state?.state??'—'} ${a.unit_of_measurement||''}</span><div class="z-actions">${domain==='number'?html`<input aria-label=${id} type="number" min=${a.min} max=${a.max} step=${a.step} .value=${state?.state||''} ?disabled=${disabled}>`:html`<select aria-label=${id} .value=${state?.state||''} ?disabled=${disabled}>${(domain==='select'?a.options||[]:['off','on']).map(v=>html`<option value=${v}>${v}</option>`)}</select>`}<button ?disabled=${disabled} @click=${ev=>this.applyConfiguration(d,id,ev.currentTarget.parentElement.querySelector('input,select').value)}>Applica</button></div></div>`; }):html`<p>Nessuna entità di configurazione compatibile rilevata.</p>`}</cc-ha-card>`;
