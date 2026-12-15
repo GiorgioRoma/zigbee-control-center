@@ -19,7 +19,7 @@ const delay = ms => new Promise(resolve => window.setTimeout(resolve, ms));
 const css = `
 :host{min-height:100vh}.z-split{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px;align-items:start}.z-split.single{grid-template-columns:1fr}.z-split>.cc-card{margin:0}.z-groups{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;align-items:stretch}.z-group{display:block;background:var(--cc-card);border:1px solid var(--cc-border);border-radius:var(--cc-radius);padding:12px;min-width:0}.z-group dl{margin:0}.z-group dl>div{border-top:1px solid var(--cc-border);padding:7px 0;display:grid;grid-template-columns:minmax(0,1fr);gap:2px}.z-group dt{color:var(--cc-muted);font-size:12px}.z-group dd{margin:0;font-weight:500;overflow-wrap:anywhere;min-width:0}.z-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.z-head h2{margin:0}.z-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.z-device,.cc-copy{background:none;border:0;text-align:left;padding:2px;color:var(--cc-accent);min-height:24px}.cc-copy{color:var(--cc-muted);vertical-align:middle}.cc-copy cc-icon-v320{--cc-icon-size:16px}.z-table table{min-width:760px}.z-meter{display:inline-flex;align-items:center;gap:5px;white-space:nowrap}.z-track{display:inline-block;width:36px;height:5px;background:var(--cc-border);border-radius:3px;overflow:hidden}.z-track i{display:block;height:100%}.z-meter b{font-weight:500}.z-expand summary{cursor:pointer;color:var(--cc-accent);font-weight:500}.z-expand details[open] summary{margin-bottom:12px}.z-expand pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:300px;overflow:auto}.z-notice{margin:8px 0;padding:10px;border:1px solid var(--cc-border);border-radius:8px}.z-alerts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}.z-alerts .cc-card{margin:0;padding:10px;gap:4px}.z-alerts .cc-card p,.z-alerts .cc-card small{margin:0;line-height:1.35}.z-alerts .cc-card cc-ha-action{color:var(--primary-text-color);font-weight:600;justify-self:start}.z-network{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:12px}.z-network svg{width:100%;max-height:470px}.z-chart{width:100%;max-height:240px}.z-setting{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid var(--cc-border);padding:12px 0}.z-mini{font-size:12px}.z-mini th,.z-mini td{padding:7px 5px}.z-table .cc-caption{margin-top:8px}.z-tabs{overflow-x:auto;flex-wrap:nowrap}.z-tabs button{white-space:nowrap}.z-history-select{max-width:100%}.z-status-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.z-route-table{font-size:12px}.z-route-table td{white-space:nowrap}.z-test-list{display:grid;gap:7px;margin-top:12px}.z-test-row{display:grid;grid-template-columns:minmax(180px,1fr) minmax(0,2fr) auto;gap:12px;align-items:center;padding:9px 0;border-top:1px solid var(--cc-border)}.z-test-row small{color:var(--cc-muted)}.z-test-actions{display:flex;gap:8px;flex-wrap:wrap}.z-test-summary{display:flex;gap:10px;flex-wrap:wrap;margin:10px 0}.z-test-summary span{padding:5px 9px;border:1px solid var(--cc-border);border-radius:8px}@media(max-width:700px){.z-test-row{grid-template-columns:1fr auto;gap:4px}.z-test-row small{grid-column:1/-1}}
 @media(max-width:1250px){.z-split{grid-template-columns:1fr}.z-groups{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:800px){.z-network{grid-template-columns:1fr}.z-groups{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:520px){.z-groups{grid-template-columns:1fr}.z-head{align-items:flex-start}.z-table table{min-width:720px}}
-.zcl-cluster-card{margin:8px 0!important;padding:0!important;overflow:hidden}
+.zcl-cluster-card{margin:8px 0;border:1px solid var(--cc-border);border-radius:var(--cc-radius);background:var(--cc-card);overflow:hidden}
 .zcl-cluster>summary{list-style:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px;cursor:pointer}
 .zcl-cluster>summary::-webkit-details-marker{display:none}
 .zcl-cluster-title{display:grid;gap:4px;min-width:0}
@@ -271,7 +271,7 @@ class ZCCPanel extends LitElement {
  }
  async loadAttributes(d,c) {
    const previous=this._zcl?.id===d.id?this._zcl:{};
-   const token={...previous,id:d.id,cluster:c,loading:true,attributes:[],values:{}};this._zcl=token;this.requestUpdate();
+   const token={...previous,id:d.id,cluster:c,loading:true,attributes:[],values:{},error:null,success:null,reading:null};this._zcl=token;this.requestUpdate();
    try{const attributes=await fetchClusterAttributes(this._hass,d.id,c.endpoint_id,c.id,c.type);if(this._zcl!==token)return;this._zcl={...token,loading:false,attributes};}
    catch(e){if(this._zcl===token)this._zcl={...token,loading:false,error:String(e.message||e)};}
    this.requestUpdate();
@@ -281,7 +281,7 @@ class ZCCPanel extends LitElement {
    const key=String(a.id);this._configBusy=true;this._zcl={...this._zcl,reading:key};this.requestUpdate();
    try{const value=await readClusterAttribute(this._hass,d.id,c.endpoint_id,c.id,c.type,a.id);if(value==null||value==='None')throw new Error('ZHA non ha restituito un valore: il dispositivo potrebbe essere addormentato o non raggiungibile.');this._zcl={...this._zcl,values:{...(this._zcl.values||{}),[key]:String(value)},error:null};}
    catch(e){this._zcl={...this._zcl,error:String(e.message||e)};}
-   finally{this._configBusy=false;this.requestUpdate();}
+   finally{this._configBusy=false;this._zcl={...this._zcl,reading:null};this.requestUpdate();}
  }
  async writeZclAttribute(d,c,a,raw) {
    if(!this.admin||this._configBusy||d.status==='offline')return;
@@ -378,7 +378,7 @@ class ZCCPanel extends LitElement {
      ${(z.clusters||[]).map(cluster=>{
        const key=String(cluster.endpoint_id)+':'+String(cluster.id)+':'+String(cluster.type);
        const selected=isSelected(cluster);
-       return html`<cc-ha-card class="cc-card zcl-cluster-card">
+       return html`<div class="zcl-cluster-card">
         <details class="zcl-cluster" data-key=${key} ?open=${this._zclOpen===key} @toggle=${ev=>{
           if(ev.currentTarget.open){
             this._zclOpen=key;
@@ -400,7 +400,7 @@ class ZCCPanel extends LitElement {
           ${selected&&!z.loading&&!z.error&&!z.attributes?.length?html`<p class="cc-caption">ZHA non ha restituito attributi per questo cluster.</p>`:nothing}
          </div>
         </details>
-       </cc-ha-card>`;
+       </div>`;
      })}
     </div>
     ${!z.loading&&!(z.clusters||[]).length?html`<p class="cc-caption">Nessun cluster caricato. Seleziona “Rileva cluster” per interrogare ZHA.</p>`:nothing}
