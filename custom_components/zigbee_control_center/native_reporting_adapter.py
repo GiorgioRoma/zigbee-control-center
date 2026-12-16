@@ -121,3 +121,35 @@ async def write_integer_attribute(cluster, definition, value):
     if not result or not result[0] or any(record.status.name != "SUCCESS" for record in result[0]):
         raise RuntimeError("Scrittura ZCL non confermata")
     return await read_integer_attribute(cluster, definition)
+
+
+async def read_reporting(hass, ieee, endpoint_id, cluster_id, cluster_type, attribute_id):
+    """Read the actual device reporting settings; reject ambiguous responses."""
+    from zigpy.zcl import foundation
+    if cluster_type != "in":
+        raise ValueError("Reporting disponibile solo per cluster server")
+    cluster, definition = resolve_attribute(hass, ieee, endpoint_id, cluster_id, cluster_type, attribute_id)
+    request = foundation.ReadReportingConfigRecord(direction=foundation.ReportingDirection.SendReports, attrid=definition.id)
+    response = await cluster.general_command(
+        foundation.GeneralCommand.Read_Reporting_Configuration,
+        [request], manufacturer=cluster._get_effective_manufacturer_code(definition),
+    )
+    if not response or not isinstance(response[0], list):
+        raise ValueError("Risposta reporting non supportata")
+    for record in response[0]:
+        config = record.config
+        if config.attrid != definition.id or config.direction != foundation.ReportingDirection.SendReports:
+            continue
+        if record.status != foundation.Status.SUCCESS:
+            raise ValueError("Il dispositivo non consente la lettura del reporting")
+        if config.datatype != definition.zcl_type:
+            raise ValueError("Tipo reporting differente dalla definizione ZCL")
+        datatype = foundation.DataType.from_type_id(config.datatype)
+        change = getattr(config, "reportable_change", None)
+        if datatype.type_class is foundation.Analog:
+            if not isinstance(change, int) or not 0 <= change <= 0xFFFFFFFF:
+                raise ValueError("Variazione reporting non supportata dall'editor intero")
+        else:
+            change = 0
+        return {"min": int(config.min_interval), "max": int(config.max_interval), "change": int(change)}
+    raise ValueError("Configurazione reporting non restituita dal dispositivo")
