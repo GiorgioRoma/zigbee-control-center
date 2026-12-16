@@ -423,10 +423,37 @@ class ZCCPanel extends LitElement {
    const items=this.configurationEntities(d);
    return html`<cc-ha-card class="cc-card"><h2>Configurazione · ${d.name}</h2><p class="cc-caption">Parametri esposti da ZHA come entità di configurazione. I dispositivi a batteria potrebbero richiedere un risveglio. Per attributi e reporting ZCL usa la sezione dedicata sottostante.</p>${items.length?items.map(({id,state})=>{const domain=id.split('.')[0],a=state?.attributes||{},disabled=!this.admin||this._configBusy||d.status==='offline'||!state||['unknown','unavailable'].includes(state.state);return html`<div class="z-setting"><span>${a.friendly_name||id} · ${state?.state??'—'} ${a.unit_of_measurement||''}</span><div class="z-actions">${domain==='number'?html`<input aria-label=${id} type="number" min=${a.min} max=${a.max} step=${a.step} .value=${state?.state||''} ?disabled=${disabled}>`:html`<select aria-label=${id} .value=${state?.state||''} ?disabled=${disabled}>${(domain==='select'?a.options||[]:['off','on']).map(v=>html`<option value=${v}>${v}</option>`)}</select>`}<button ?disabled=${disabled} @click=${ev=>this.applyConfiguration(d,id,ev.currentTarget.parentElement.querySelector('input,select').value)}>Applica</button></div></div>`; }):html`<p>Nessuna entità di configurazione compatibile rilevata.</p>`}</cc-ha-card>`;
  }
+ async applyConfigurationBatch(rows,raw){
+   if(!this.admin||this._configBusy||!rows.length||String(raw).trim()==='')return;
+   const targets=rows.filter(({d,item})=>d.status==='online'&&item.state&&!['unknown','unavailable'].includes(item.state.state));
+   if(!targets.length)return;
+   if(!await confirmPrompt(this,'Applicare il valore '+raw+' a '+targets.length+' entità selezionate? Ogni dispositivo verrà validato separatamente.'))return;
+   this._configBusy=true;this.requestUpdate();
+   const outcomes=[];
+   try{
+     for(const {d,item} of targets){
+       try{const r=await this._hass.callWS({type:'zigbee_control_center/configuration_entity',entity_id:item.id,value:String(raw),confirm:true});outcomes.push({name:d.name,id:item.id,status:r.status});}
+       catch(e){outcomes.push({name:d.name,id:item.id,status:String(e.message||e)});}
+     }
+   }finally{this._batchOutcomes=outcomes;this._configBusy=false;await this.loadConfigurationHistory();this.requestUpdate();}
+ }
  configurationOverview(data) {
    const rows=data.devices.filter(d=>this.configurationEntities(d).length);
-   return html`<cc-ha-card class="cc-card"><h2>Configurazioni dispositivi</h2><p class="cc-caption">Dispositivi con parametri esposti da ZHA: ${rows.length}</p>${rows.map(d=>html`<div class="z-setting"><span>${d.name} · ${d.area} · ${this.configurationEntities(d).length} parametri</span><button @click=${()=>{this.go(d.id);this.detailTab='configuration';}}>Configura</button></div>`)}</cc-ha-card>${this.configurationHistoryView()}`;
+   const candidates=rows.flatMap(d=>this.configurationEntities(d).map(item=>({d,item}))).filter(({item})=>item.state);
+   const signature=({d,item})=>JSON.stringify([d.manufacturer,d.model,item.id.split('.')[0],item.registry?.translation_key||item.registry?.original_name||item.id,item.state.attributes?.min,item.state.attributes?.max,item.state.attributes?.step,item.state.attributes?.options]);
+   const groups=new Map();
+   for(const row of candidates){const key=signature(row);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row);}
+   const compatible=[...groups].filter(([,rs])=>rs.length>1);
+   const key=this._batchKey||compatible[0]?.[0], matches=groups.get(key)||[];
+   const selected=matches.filter(({d,item})=>this._batchSelected?.has(item.id)&&d.status==='online');
+   return html`<cc-ha-card class="cc-card"><h2>Configurazioni dispositivi</h2><p class="cc-caption">Dispositivi con parametri esposti da ZHA: ${rows.length}</p>${rows.map(d=>html`<div class="z-setting"><span>${d.name} · ${this.configurationEntities(d).length} parametri</span><button @click=${()=>{this.go(d.id);this.detailTab='configuration';}}>Configura</button></div>`)}</cc-ha-card>
+   <cc-ha-card class="cc-card"><h2>Configurazione multipla</h2><p class="cc-caption">Solo entità con stesso produttore, modello, parametro e vincoli. I dispositivi offline sono esclusi.</p>
+   ${compatible.length?html`<select aria-label="Parametro comune" .value=${key} @change=${ev=>{this._batchKey=ev.target.value;this._batchSelected=new Set();this._batchOutcomes=[];this.requestUpdate();}}>${compatible.map(([k,rs])=>html`<option value=${k}>${rs[0].d.model} · ${rs[0].item.registry?.original_name||rs[0].item.id} (${rs.length})</option>`)}</select>
+   ${matches.map(({d,item})=>html`<div class="z-setting"><label><input type="checkbox" ?checked=${this._batchSelected?.has(item.id)} ?disabled=${this._configBusy||d.status!=='online'||['unknown','unavailable'].includes(item.state.state)} @change=${ev=>{this._batchSelected=new Set(this._batchSelected||[]);ev.target.checked?this._batchSelected.add(item.id):this._batchSelected.delete(item.id);this.requestUpdate();}}> ${d.name}</label><span>${item.state.state}</span></div>`)}
+   <div class="z-actions"><input id="batch-value" aria-label="Nuovo valore" placeholder="Nuovo valore"><button ?disabled=${!this.admin||this._configBusy||!selected.length} @click=${ev=>this.applyConfigurationBatch(selected,ev.currentTarget.parentElement.querySelector('input').value)}>Applica a ${selected.length}</button></div>`:html`<p>Nessun gruppo di parametri compatibili.</p>`}
+   ${(this._batchOutcomes||[]).map(r=>html`<div class="z-setting"><span>${r.name} · ${r.id}</span><span>${r.status==='state_verified'?'Stato HA verificato':r.status}</span></div>`)}</cc-ha-card>${this.configurationHistoryView()}`;
  }
+
   detail(d, data) {
     const tabs = [['general', this.tr('Generale','General')], ['mesh', this.tr('Rete mesh','Mesh network')], ['battery', this.tr('Batteria','Battery')], ['routing', 'Routing'], ['configuration', 'Configurazione'], ['diagnostics', this.tr('Diagnostica','Diagnostics')]];
     let body = '';
@@ -548,7 +575,7 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     return html`<cc-table-v320 id="litInventory" .columns=${columns} .rows=${items} .totalCount=${totalCount??items.length} .sort=${key} .descending=${desc} .active=${this.selected} @cc-sort=${ev => { const k = ev.detail.key; this.tableDesc = this.tableSort === k ? !this.tableDesc : false; this.tableSort = k; }} @cc-open=${ev => { this.selected = ev.detail.id; this.detailTab = 'general'; }}></cc-table-v320>`;
   }
 
-  navigate(id) { this.section = id; this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
+  navigate(id) { this.section = id; if(id==='configuration')this.loadConfigurationHistory(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
   go(id) { if (!id) return; this.navigate('devices'); this.selected = id; this.detailTab = 'general'; }
   applyFilter(f) { this.navigate('devices'); this.roleFilter = f === 'router' ? 'Router' : ''; this.filter = ['all', 'router'].includes(f) ? '' : f; }
   async removeDevice(d) {
