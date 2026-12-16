@@ -36,29 +36,7 @@ async def configure_reporting(
     if not 0 <= reportable_change <= 0xFFFFFFFF:
         raise ValueError("Variazione reportabile fuori intervallo")
 
-    from homeassistant.components.zha.helpers import get_zha_gateway_proxy
-    from zha.zigbee.device import ZigbeeDevice as ZhaZigbeeDevice
-    from zigpy.types.named import EUI64
-
-    gateway_proxy = get_zha_gateway_proxy(hass)
-    device_proxy = gateway_proxy.device_proxies.get(EUI64.convert(ieee))
-    if device_proxy is None:
-        raise ValueError("Dispositivo ZHA non trovato")
-    zha_device = device_proxy.device
-    if not isinstance(zha_device, ZhaZigbeeDevice):
-        raise ValueError("Tipo dispositivo non supportato per il reporting ZCL")
-    if not zha_device.available:
-        raise ValueError("Dispositivo non disponibile: risvegliare il dispositivo a batteria e riprovare")
-
-    zigpy_device = zha_device.device
-    endpoint = zigpy_device.endpoints.get(endpoint_id)
-    if endpoint is None:
-        raise ValueError("Endpoint non presente sul dispositivo")
-    clusters = endpoint.in_clusters if cluster_type == "in" else endpoint.out_clusters
-    cluster = clusters.get(cluster_id)
-    if cluster is None:
-        raise ValueError("Cluster non presente sull'endpoint")
-    attr_def = cluster.find_attribute(attribute_id)
+    cluster, attr_def = resolve_attribute(hass, ieee, endpoint_id, cluster_id, cluster_type, attribute_id)
 
     # The zigpy API returns a per-attribute ZCL status. Do not treat a sent
     # request as success unless the device confirms SUCCESS.
@@ -81,3 +59,65 @@ async def configure_reporting(
         "status": status.name,
         "success": status.name == "SUCCESS",
     }
+
+
+def resolve_attribute(hass, ieee, endpoint_id, cluster_id, cluster_type, attribute_id):
+    """Resolve a known attribute through the version-pinned ZHA boundary."""
+    ensure_reporting_supported_versions()
+    if cluster_type not in ("in", "out") or not 1 <= endpoint_id <= 240 or not 0 <= cluster_id <= 65535 or not 0 <= attribute_id <= 65535:
+        raise ValueError("Identificativo ZCL non valido")
+    from homeassistant.components.zha.helpers import get_zha_gateway_proxy
+    from zha.zigbee.device import ZigbeeDevice as ZhaZigbeeDevice
+    from zigpy.types.named import EUI64
+
+    gateway_proxy = get_zha_gateway_proxy(hass)
+    device_proxy = gateway_proxy.device_proxies.get(EUI64.convert(ieee))
+    if device_proxy is None:
+        raise ValueError("Dispositivo ZHA non trovato")
+    zha_device = device_proxy.device
+    if not isinstance(zha_device, ZhaZigbeeDevice):
+        raise ValueError("Tipo dispositivo non supportato per il reporting ZCL")
+    if not zha_device.available:
+        raise ValueError("Dispositivo non disponibile: risvegliare il dispositivo a batteria e riprovare")
+
+    zigpy_device = zha_device.device
+    endpoint = zigpy_device.endpoints.get(endpoint_id)
+    if endpoint is None:
+        raise ValueError("Endpoint non presente sul dispositivo")
+    clusters = endpoint.in_clusters if cluster_type == "in" else endpoint.out_clusters
+    cluster = clusters.get(cluster_id)
+    if cluster is None:
+        raise ValueError("Cluster non presente sull'endpoint")
+    return cluster, cluster.find_attribute(attribute_id)
+
+
+
+async def read_integer_attribute(cluster, definition):
+    """Force an over-the-air read; never substitute a cached value."""
+    values, failures = await cluster.read_attributes([definition], allow_cache=False, only_cache=False)
+    value = values.get(definition)
+    if definition in failures or not isinstance(value, int):
+        raise ValueError("Lettura radio non riuscita o valore non intero")
+    return int(value)
+
+
+def validate_integer_write(definition, value):
+    from zigpy.zcl.foundation import ZCLAttributeAccess
+    if not definition.access & ZCLAttributeAccess.Read or not definition.access & (ZCLAttributeAccess.Write | ZCLAttributeAccess.Write_Optional):
+        raise ValueError("Attributo non leggibile e scrivibile")
+    if type(value) is not int or not -(2**53-1) <= value <= 2**53-1:
+        raise ValueError("Valore intero fuori intervallo")
+    if not issubclass(definition.type, int):
+        raise ValueError("Tipo ZCL non intero")
+    converted = definition.type(value)
+    if int(converted) != value:
+        raise ValueError("Conversione ZCL non esatta")
+    return converted
+
+
+async def write_integer_attribute(cluster, definition, value):
+    converted = validate_integer_write(definition, value)
+    result = await cluster.write_attributes({definition: converted}, update_cache=False)
+    if not result or not result[0] or any(record.status.name != "SUCCESS" for record in result[0]):
+        raise RuntimeError("Scrittura ZCL non confermata")
+    return await read_integer_attribute(cluster, definition)
