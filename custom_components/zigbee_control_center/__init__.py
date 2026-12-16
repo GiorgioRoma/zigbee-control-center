@@ -17,7 +17,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 
 from .scan_manager import ScanManager
 from .history_store import ZigbeeHistoryStore
-from .native_reporting_adapter import (configure_reporting, resolve_attribute, read_integer_attribute, validate_integer_write, write_integer_attribute)
+from .native_reporting_adapter import (configure_reporting, read_reporting, resolve_attribute, read_integer_attribute, validate_integer_write, write_integer_attribute)
 
 DOMAIN = "zigbee_control_center"
 PANEL_PATH = "zigbee-control-center-native"
@@ -118,36 +118,74 @@ async def websocket_scan_cancel(hass, connection, msg):
     probatio.Required("min_interval"): int,
     probatio.Required("max_interval"): int,
     probatio.Required("reportable_change"): int,
+    probatio.Required("confirm"): bool,
+    probatio.Optional("restore_id"): str,
 })
 @websocket_api.async_response
 async def websocket_configure_reporting(hass, connection, msg):
-    """Apply one custom ZCL reporting configuration using the pinned ZHA adapter."""
-    event = dict(id=uuid.uuid4().hex,time=time.time(),kind="reporting",ieee=msg["ieee"],endpoint_id=msg["endpoint_id"],cluster_id=msg["cluster_id"],attribute_id=msg["attribute_id"],before=None,requested={"min":msg["min_interval"],"max":msg["max_interval"],"change":msg["reportable_change"]},status="pending")
+    """Apply reporting and verify the actual settings, not merely the ACK."""
+    event = None
     journal = configuration_journal(hass)
+    lock = hass.data[DOMAIN].setdefault("configuration_write_lock", asyncio.Lock())
     try:
-        await journal.put(event)
-        result = await configure_reporting(
-            hass,
-            msg["ieee"],
-            msg["endpoint_id"],
-            msg["cluster_id"],
-            msg["cluster_type"],
-            msg["attribute_id"],
-            msg["min_interval"],
-            msg["max_interval"],
-            msg["reportable_change"],
-        )
-        event["status"] = "acknowledged" if result.get("success") else "unconfirmed"
-        event["after"] = event["requested"] if result.get("success") else None
-        await journal.put(event)
+        if not msg["confirm"]:
+            raise ValueError("Explicit confirmation required")
+        async with lock:
+            address = {key: msg[key] for key in ("ieee", "endpoint_id", "cluster_id", "cluster_type", "attribute_id")}
+            requested = {"min":msg["min_interval"],"max":msg["max_interval"],"change":msg["reportable_change"]}
+            restore_id = msg.get("restore_id")
+            try:
+                before = await read_reporting(hass, **address)
+            except Exception:
+                if restore_id:
+                    raise
+                before = None
+            if restore_id:
+                source = next((r for r in await journal.list() if r["id"] == restore_id), None)
+                if not source or source.get("kind") != "reporting" or source.get("status") != "reporting_verified" or any(source.get(k) != v for k,v in address.items()) or source.get("before") != requested or source.get("after") != before:
+                    raise ValueError("Restore refused: reporting settings or identity differ")
+            event = dict(id=uuid.uuid4().hex,time=time.time(),kind="reporting",**address,before=before,requested=requested,after=None,status="pending",restore_id=restore_id)
+            await journal.put(event)
+            result = await configure_reporting(hass, **address, min_interval=requested["min"], max_interval=requested["max"], reportable_change=requested["change"])
+            if result.get("success"):
+                event["status"] = "acknowledged"
+                try:
+                    event["after"] = await read_reporting(hass, **address)
+                except Exception:
+                    pass
+                else:
+                    event["status"] = "reporting_verified" if event["after"] == requested else "unconfirmed"
+            else:
+                event["status"] = "unconfirmed"
+            await journal.put(event)
+            connection.send_result(msg["id"], {**result, "journal_status":event["status"],"before":before,"after":event["after"]})
+    except Exception as exc:
+        if event is not None:
+            event["status"] = "unconfirmed"
+            try:
+                await journal.put(event)
+            except Exception:
+                logging.getLogger(__name__).exception("Configuration journal unavailable")
+        connection.send_error(msg["id"], "reporting_config_error", str(exc))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/read_reporting",
+    probatio.Required("ieee"): str,
+    probatio.Required("endpoint_id"): int,
+    probatio.Required("cluster_id"): int,
+    probatio.Required("cluster_type"): str,
+    probatio.Required("attribute_id"): int,
+})
+@websocket_api.async_response
+async def websocket_read_reporting(hass, connection, msg):
+    try:
+        async with hass.data[DOMAIN].setdefault("configuration_write_lock", asyncio.Lock()):
+            result = await read_reporting(hass, **{k:msg[k] for k in ("ieee","endpoint_id","cluster_id","cluster_type","attribute_id")})
         connection.send_result(msg["id"], result)
     except Exception as exc:
-        event["status"] = "unconfirmed"
-        try:
-            await journal.put(event)
-        except Exception:
-            logging.getLogger(__name__).exception("Configuration journal unavailable")
-        connection.send_error(msg["id"], "reporting_config_error", str(exc))
+        connection.send_error(msg["id"], "reporting_read_error", str(exc))
 
 
 @websocket_api.require_admin
@@ -353,6 +391,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not domain_data.get("websocket_registered"):
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
+        websocket_api.async_register_command(hass, websocket_read_reporting)
         websocket_api.async_register_command(hass, websocket_configuration_history)
         websocket_api.async_register_command(hass, websocket_configuration_entity)
         websocket_api.async_register_command(hass, websocket_configuration_attribute)
