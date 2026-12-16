@@ -2,7 +2,7 @@ import './cc-lit-advanced.js';
 import { LitElement, html, nothing, unsafeCSS } from './cc-lit-runtime.js';
 import { uiCss, displayText as e, menuMarkup, toggleMenu, metric, UI_VERSION, fragments ,searchField,nativeSurfaceCss,syncDetailDialog,detailClosed,finalResponsiveCss,ux3Css,mobile4Css,mobileNavCss,mobileFilterCss,mobileDetailCss,haTheme4Css,detail41Css,inventory41Css,polish41Css,polish42Css,areaDisplay,technicalLabel,durationDisplay,deviceIcon,registeredDeviceEntities,diagnosticTable,confirmPrompt,finishPrompt,promptMarkup,loadingIndicator,statusNotice,detailHeader,intervalPrompt,VisiblePoll,boundedRead} from './cc-ui.js';
 import { inventory, samples, statusLabel, roleLabel, fmt } from './zcc-inventory.js';
-import { fetchZhaSnapshot, requestTopologyScan, topologySignature, ZHA_API_COMPATIBILITY, fetchDeviceClusters, fetchClusterAttributes, readClusterAttribute, writeClusterAttribute, reconfigureZhaDevice } from './zha-adapter.js';
+import { fetchZhaSnapshot, requestTopologyScan, topologySignature, ZHA_API_COMPATIBILITY, fetchDeviceClusters, fetchClusterAttributes, readClusterAttribute, reconfigureZhaDevice } from './zha-adapter.js';
 
 const HISTORY_GET = 'zigbee_control_center/history/get';
 const HISTORY_MIGRATE = 'zigbee_control_center/history/migrate';
@@ -262,16 +262,19 @@ class ZCCPanel extends LitElement {
    this.requestUpdate();
  }
  async restoreConfigurationEvent(e){
-   if(!this.admin||this._configBusy||e.kind!=='entity'||e.status!=='state_verified')return;
-   if(!await confirmPrompt(this,'Ripristinare '+e.entity_id+' da '+e.after+' a '+e.before+'?'))return;
+   if(!this.admin||this._configBusy||!((e.kind==='entity'&&e.status==='state_verified')||(e.kind==='attribute'&&e.status==='radio_verified')))return;
+   if(!await confirmPrompt(this,'Ripristinare '+(e.entity_id||e.name)+' da '+e.after+' a '+e.before+'?'))return;
    this._configBusy=true;this.requestUpdate();
-   try{const r=await this._hass.callWS({type:'zigbee_control_center/configuration_entity',entity_id:e.entity_id,value:e.before,confirm:true,restore_id:e.id});this.notice=r.status==='state_verified'?'Stato Home Assistant ripristinato; conferma radio non garantita.':'Ripristino non confermato.';}
-   catch(err){this.notice=String(err.message||err);}
+   try{
+     const payload=e.kind==='entity'?{type:'zigbee_control_center/configuration_entity',entity_id:e.entity_id,value:e.before}:{type:'zigbee_control_center/configuration_attribute',ieee:e.ieee,endpoint_id:e.endpoint_id,cluster_id:e.cluster_id,cluster_type:e.cluster_type,attribute_id:e.attribute_id,value:e.before};
+     const r=await this._hass.callWS({...payload,confirm:true,restore_id:e.id});
+     this.notice=r.status==='radio_verified'?'Valore ripristinato e verificato via radio.':r.status==='state_verified'?'Stato Home Assistant ripristinato; conferma radio non garantita.':'Ripristino non confermato.';
+   }catch(err){this.notice=String(err.message||err);}
    finally{this._configBusy=false;await this.loadConfigurationHistory();}
  }
  configurationHistoryView(){
    const rows=this._configurationHistory||[],fmtValue=v=>v==null?'—':typeof v==='object'?JSON.stringify(v):String(v);
-   return html`<cc-ha-card class="cc-card"><h2>Storico configurazioni</h2><p class="cc-caption">Ultime 500 operazioni registrate dal backend. La conferma dello stato Home Assistant non equivale a una conferma radio. Il reporting non è ripristinabile se il valore precedente non è noto.</p><cc-ha-action @click=${()=>this.loadConfigurationHistory()}>Aggiorna storico</cc-ha-action>${this._configurationHistoryError?html`<p class="bad">${this._configurationHistoryError}</p>`:nothing}${rows.map(e=>html`<div class="z-setting"><div><strong>${e.name||e.ieee} · ${e.entity_id||('Reporting '+e.cluster_id+'/'+e.attribute_id)}</strong><p>${new Date(e.time*1000).toLocaleString()} · Prima: ${fmtValue(e.before)} · Richiesto: ${fmtValue(e.requested)} · Dopo: ${fmtValue(e.after)}</p><small>${({state_verified:'Stato HA verificato',acknowledged:'Conferma ZCL ricevuta',pending:'In corso o interrotto',unconfirmed:'Non confermato'})[e.status]||e.status}</small></div>${e.kind==='entity'&&e.status==='state_verified'?html`<cc-ha-action ?disabled=${this._configBusy||!this.admin} @click=${()=>this.restoreConfigurationEvent(e)}>Ripristina</cc-ha-action>`:nothing}</div>`)}${!rows.length?html`<p>Nessuna operazione registrata. Premi Aggiorna storico.</p>`:nothing}</cc-ha-card>`;
+   return html`<cc-ha-card class="cc-card"><h2>Storico configurazioni</h2><p class="cc-caption">Ultime 500 operazioni registrate dal backend. La conferma dello stato Home Assistant non equivale a una conferma radio. Il reporting non è ripristinabile se il valore precedente non è noto.</p><cc-ha-action @click=${()=>this.loadConfigurationHistory()}>Aggiorna storico</cc-ha-action>${this._configurationHistoryError?html`<p class="bad">${this._configurationHistoryError}</p>`:nothing}${rows.map(e=>html`<div class="z-setting"><div><strong>${e.name||e.ieee} · ${e.entity_id||((e.kind==='attribute'?'Attributo ZCL ':'Reporting ')+e.cluster_id+'/'+e.attribute_id)}</strong><p>${new Date(e.time*1000).toLocaleString()} · Prima: ${fmtValue(e.before)} · Richiesto: ${fmtValue(e.requested)} · Dopo: ${fmtValue(e.after)}</p><small>${({state_verified:'Stato HA verificato',radio_verified:'Valore radio verificato',acknowledged:'Conferma ZCL ricevuta',pending:'In corso o interrotto',unconfirmed:'Non confermato'})[e.status]||e.status}</small></div>${(e.kind==='entity'&&e.status==='state_verified'||e.kind==='attribute'&&e.status==='radio_verified')?html`<cc-ha-action ?disabled=${this._configBusy||!this.admin} @click=${()=>this.restoreConfigurationEvent(e)}>Ripristina</cc-ha-action>`:nothing}</div>`)}${!rows.length?html`<p>Nessuna operazione registrata. Premi Aggiorna storico.</p>`:nothing}</cc-ha-card>`;
  }
  async loadClusters(d) {
    this._zclOpen=null;
@@ -300,8 +303,9 @@ class ZCCPanel extends LitElement {
    if(!await confirmPrompt(this, 'Scrivere il valore '+value+' nell’attributo '+(a.name||a.id)+' del dispositivo '+d.name+'?'))return;
    this._configBusy=true;this.requestUpdate();
    try{
-     await writeClusterAttribute(this._hass,{ieee:d.id,endpoint_id:c.endpoint_id,cluster_id:c.id,cluster_type:c.type,attribute:a.id,value});
-     const verified=await readClusterAttribute(this._hass,d.id,c.endpoint_id,c.id,c.type,a.id);
+     const result=await this._hass.callWS({type:'zigbee_control_center/configuration_attribute',ieee:d.id,endpoint_id:Number(c.endpoint_id),cluster_id:Number(c.id),cluster_type:c.type,attribute_id:Number(a.id),value,confirm:true});
+     const verified=result.after;
+     if(result.status!=='radio_verified')throw new Error('Scrittura non confermata dalla rilettura radio.');
      if(String(verified)!==String(value))throw new Error('Scrittura inviata, ma la rilettura non coincide. Valore letto: '+String(verified));
      this._zcl={...this._zcl,values:{...(this._zcl.values||{}),[String(a.id)]:String(verified)},error:null,success:'Attributo scritto e verificato.'};
    }catch(e){this._zcl={...this._zcl,error:String(e.message||e)};}
@@ -310,7 +314,7 @@ class ZCCPanel extends LitElement {
  async configureReportingZcl(d,c,a,minRaw,maxRaw,changeRaw) {
    if(!this.admin||this._configBusy||d.status==='offline')return;
    const min=Number(minRaw),max=Number(maxRaw),change=Number(changeRaw);
-   if(!Number.isInteger(min)||!Number.isInteger(max)||!Number.isInteger(change)||min<0||max<min||max>65535||change<0||change>4294967295){this.notice='Errore: valori reporting non validi. Min/max: 0–65535 secondi; variazione: 0–4294967295.';this.requestUpdate();return;}
+   if([minRaw,maxRaw,changeRaw].some(v=>String(v).trim()==='')||!Number.isInteger(min)||!Number.isInteger(max)||!Number.isInteger(change)||min<0||max<min||max>65535||change<0||change>4294967295){this.notice='Errore: valori reporting non validi. Min/max: 0–65535 secondi; variazione: 0–4294967295.';this.requestUpdate();return;}
    if(!await confirmPrompt(this, 'Configurare il reporting ZCL per '+(a.name||a.id)+' su '+d.name+'?'))return;
    this._configBusy=true;this.requestUpdate();
    try{
@@ -375,7 +379,7 @@ class ZCCPanel extends LitElement {
    };
    return html`<cc-ha-card class="cc-card">
     <div class="z-head"><h2>Attributi ZCL e reporting</h2><span class="cc-caption">${(z.clusters||[]).length} cluster rilevati</span></div>
-    <p class="cc-caption">Apri un cluster per visualizzare i suoi attributi. Ogni pannello può essere aperto o chiuso selezionando la relativa intestazione. La lettura interroga il dispositivo; la scrittura usa l’azione ufficiale ZHA e verifica il valore rileggendolo. Per i dispositivi a batteria può essere necessario risvegliarli prima dell’operazione.</p>
+    <p class="cc-caption">Apri un cluster per visualizzare i suoi attributi. Ogni pannello può essere aperto o chiuso selezionando la relativa intestazione. La scrittura richiede uno stack ZHA compatibile, salva il valore letto via radio e verifica il risultato con una nuova lettura. Per i dispositivi a batteria può essere necessario risvegliarli prima dell’operazione.</p>
     <div class="z-actions">
      <button ?disabled=${!this.admin||z.loading||this._configBusy} @click=${()=>this.loadClusters(d)}>Rileva cluster</button>
      <button ?disabled=${!this.admin||this._configBusy||d.status==='offline'} @click=${()=>this.reconfigureZha(d)}>Riconfigura ZHA / reporting standard</button>
