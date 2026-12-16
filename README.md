@@ -16,10 +16,10 @@ Monitor ZHA devices, batteries, observed mesh links and LQI history. Zigbee2MQTT
 | Radio | LQI diretto e disponibile con fonte, RSSI quando disponibile, storico LQI persistente |
 | Batteria | Percentuale, entità e ultimo aggiornamento quando disponibili |
 | Scansioni | Scansione gestita, pianificazione server, registro, annullamento ove supportato; compatibilità radio limitata |
-| Configurazioni | Entità ZHA number/select/switch di categoria config, validazione e conferma |
+| Configurazioni | Entità ZHA number/select/switch di categoria config, validazione, conferma e modifica multipla per gruppi compatibili |
 | Attributi ZCL | Cluster per endpoint e direzione, pannelli espandibili, lettura, scrittura intera e rilettura |
-| Reporting | Riconfigurazione standard ZHA, intervalli min/max/change personalizzati su cluster server compatibili |
-| Storico configurazioni (RC17) | Registro persistente per entità e reporting; ripristino condizionato per entità, non per reporting senza precedente noto |
+| Reporting | Riconfigurazione standard ZHA, lettura e modifica degli intervalli min/max/change su cluster server compatibili |
+| Storico configurazioni (RC17) | Registro persistente per entità, attributi interi ZCL e reporting; ripristino condizionato alla rilettura e al valore precedente noto |
 | Diagnostica | Registro scansioni, report assistenza, dati di disponibilità e topologia |
 | Manutenzione | Rimozione da rete ZHA con conferma, importazione storico legacy |
 | Interfaccia | Tema Home Assistant, desktop e mobile, dialog condivisi, accesso amministratore |
@@ -46,13 +46,13 @@ For upgrades do not delete the existing entry. / Per aggiornare non eliminare la
 | zigpy | Provided by ZHA; do not install or upgrade independently |
 | HACS | Recommended installation/update method; not a runtime dependency |
 
-No extra Python requirements are declared by this integration. ZHA Toolkit is not required. Zigbee2MQTT is not supported. Native managed topology scanning currently checks Core 2026.10.4 / ZHA 2.3.1 / zigpy 2.3.0; custom reporting checks Core 2026.12.2 / ZHA 2.5.2 / zigpy 2.5.2. These are code-level version guards, not hardware certification. No separate Control Center Suite installation is required.
+No extra Python requirements are declared by this integration. ZHA Toolkit is not required. Zigbee2MQTT is not supported. Native managed topology scanning accepts Core 2026.10.4 / ZHA 2.3.1 / zigpy 2.3.0 and Core 2026.12.2 / ZHA 2.5.2 / zigpy 2.5.2; custom reporting and journaled integer ZCL writes require the latter stack. These are code-level version guards, not hardware certification. No separate Control Center Suite installation is required.
 
 ## Compatibility / Compatibilità
 
 Minimum declared Core version: 2026.10.4. This is a pre-release, not a guarantee of compatibility with all later versions. The panel requires administrator access.
 
-Managed radio scans currently require Core 2026.10.4, ZHA 2.3.1 and zigpy 2.3.0; custom reporting requires Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2. Other combinations are not certified; inventory reads and radio scans must be tested separately. Do not upgrade Core solely to test this integration.
+Managed scans accept both explicitly listed stacks; custom reporting and journaled ZCL writes require Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2. Other combinations are not certified; inventory reads and radio scans must be tested separately. Do not upgrade Core solely to test this integration.
 
 ## Screenshot / Dashboard gallery
 
