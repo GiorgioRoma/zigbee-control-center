@@ -262,19 +262,19 @@ class ZCCPanel extends LitElement {
    this.requestUpdate();
  }
  async restoreConfigurationEvent(e){
-   if(!this.admin||this._configBusy||!((e.kind==='entity'&&e.status==='state_verified')||(e.kind==='attribute'&&e.status==='radio_verified')))return;
-   if(!await confirmPrompt(this,'Ripristinare '+(e.entity_id||e.name)+' da '+e.after+' a '+e.before+'?'))return;
+   if(!this.admin||this._configBusy||!((e.kind==='entity'&&e.status==='state_verified')||(e.kind==='attribute'&&e.status==='radio_verified')||(e.kind==='reporting'&&e.status==='reporting_verified'&&e.before!=null)))return;
+   if(!await confirmPrompt(this,'Ripristinare '+(e.entity_id||e.name)+' da '+JSON.stringify(e.after)+' a '+JSON.stringify(e.before)+'?'))return;
    this._configBusy=true;this.requestUpdate();
    try{
-     const payload=e.kind==='entity'?{type:'zigbee_control_center/configuration_entity',entity_id:e.entity_id,value:e.before}:{type:'zigbee_control_center/configuration_attribute',ieee:e.ieee,endpoint_id:e.endpoint_id,cluster_id:e.cluster_id,cluster_type:e.cluster_type,attribute_id:e.attribute_id,value:e.before};
+     const payload=e.kind==='reporting'?{type:'zigbee_control_center/configure_reporting',ieee:e.ieee,endpoint_id:e.endpoint_id,cluster_id:e.cluster_id,cluster_type:e.cluster_type,attribute_id:e.attribute_id,min_interval:e.before.min,max_interval:e.before.max,reportable_change:e.before.change}:e.kind==='entity'?{type:'zigbee_control_center/configuration_entity',entity_id:e.entity_id,value:e.before}:{type:'zigbee_control_center/configuration_attribute',ieee:e.ieee,endpoint_id:e.endpoint_id,cluster_id:e.cluster_id,cluster_type:e.cluster_type,attribute_id:e.attribute_id,value:e.before};
      const r=await this._hass.callWS({...payload,confirm:true,restore_id:e.id});
-     this.notice=r.status==='radio_verified'?'Valore ripristinato e verificato via radio.':r.status==='state_verified'?'Stato Home Assistant ripristinato; conferma radio non garantita.':'Ripristino non confermato.';
+     this.notice=r.journal_status==='reporting_verified'?'Reporting ripristinato e verificato via radio.':r.status==='radio_verified'?'Valore ripristinato e verificato via radio.':r.status==='state_verified'?'Stato Home Assistant ripristinato; conferma radio non garantita.':'Ripristino non confermato.';
    }catch(err){this.notice=String(err.message||err);}
    finally{this._configBusy=false;await this.loadConfigurationHistory();}
  }
  configurationHistoryView(){
    const rows=this._configurationHistory||[],fmtValue=v=>v==null?'—':typeof v==='object'?JSON.stringify(v):String(v);
-   return html`<cc-ha-card class="cc-card"><h2>Storico configurazioni</h2><p class="cc-caption">Ultime 500 operazioni registrate dal backend. La conferma dello stato Home Assistant non equivale a una conferma radio. Il reporting non è ripristinabile se il valore precedente non è noto.</p><cc-ha-action @click=${()=>this.loadConfigurationHistory()}>Aggiorna storico</cc-ha-action>${this._configurationHistoryError?html`<p class="bad">${this._configurationHistoryError}</p>`:nothing}${rows.map(e=>html`<div class="z-setting"><div><strong>${e.name||e.ieee} · ${e.entity_id||((e.kind==='attribute'?'Attributo ZCL ':'Reporting ')+e.cluster_id+'/'+e.attribute_id)}</strong><p>${new Date(e.time*1000).toLocaleString()} · Prima: ${fmtValue(e.before)} · Richiesto: ${fmtValue(e.requested)} · Dopo: ${fmtValue(e.after)}</p><small>${({state_verified:'Stato HA verificato',radio_verified:'Valore radio verificato',acknowledged:'Conferma ZCL ricevuta',pending:'In corso o interrotto',unconfirmed:'Non confermato'})[e.status]||e.status}</small></div>${(e.kind==='entity'&&e.status==='state_verified'||e.kind==='attribute'&&e.status==='radio_verified')?html`<cc-ha-action ?disabled=${this._configBusy||!this.admin} @click=${()=>this.restoreConfigurationEvent(e)}>Ripristina</cc-ha-action>`:nothing}</div>`)}${!rows.length?html`<p>Nessuna operazione registrata. Premi Aggiorna storico.</p>`:nothing}</cc-ha-card>`;
+   return html`<cc-ha-card class="cc-card"><h2>Storico configurazioni</h2><p class="cc-caption">Ultime 500 operazioni registrate dal backend. La conferma dello stato Home Assistant non equivale a una conferma radio. Il reporting non è ripristinabile se il valore precedente non è noto.</p><cc-ha-action @click=${()=>this.loadConfigurationHistory()}>Aggiorna storico</cc-ha-action>${this._configurationHistoryError?html`<p class="bad">${this._configurationHistoryError}</p>`:nothing}${rows.map(e=>html`<div class="z-setting"><div><strong>${e.name||e.ieee} · ${e.entity_id||((e.kind==='attribute'?'Attributo ZCL ':'Reporting ')+e.cluster_id+'/'+e.attribute_id)}</strong><p>${new Date(e.time*1000).toLocaleString()} · Prima: ${fmtValue(e.before)} · Richiesto: ${fmtValue(e.requested)} · Dopo: ${fmtValue(e.after)}</p><small>${({state_verified:'Stato HA verificato',radio_verified:'Valore radio verificato',reporting_verified:'Reporting riletto e verificato',acknowledged:'Conferma ZCL ricevuta',pending:'In corso o interrotto',unconfirmed:'Non confermato'})[e.status]||e.status}</small></div>${(e.kind==='entity'&&e.status==='state_verified'||e.kind==='attribute'&&e.status==='radio_verified'||e.kind==='reporting'&&e.status==='reporting_verified'&&e.before!=null)?html`<cc-ha-action ?disabled=${this._configBusy||!this.admin} @click=${()=>this.restoreConfigurationEvent(e)}>Ripristina</cc-ha-action>`:nothing}</div>`)}${!rows.length?html`<p>Nessuna operazione registrata. Premi Aggiorna storico.</p>`:nothing}</cc-ha-card>`;
  }
  async loadClusters(d) {
    this._zclOpen=null;
@@ -311,6 +311,18 @@ class ZCCPanel extends LitElement {
    }catch(e){this._zcl={...this._zcl,error:String(e.message||e)};}
    finally{this._configBusy=false;this.requestUpdate();}
  }
+ async readReportingZcl(d,c,a,row){
+   if(!this.admin||this._configBusy)return;
+   this._configBusy=true;this.requestUpdate();
+   try{
+     const r=await this._hass.callWS({type:'zigbee_control_center/read_reporting',ieee:d.id,endpoint_id:Number(c.endpoint_id),cluster_id:Number(c.id),cluster_type:c.type,attribute_id:Number(a.id)});
+     row.querySelector('[data-report-min]').value=String(r.min);
+     row.querySelector('[data-report-max]').value=String(r.max);
+     row.querySelector('[data-report-change]').value=String(r.change);
+     this._zcl={...this._zcl,success:'Reporting letto dal dispositivo.',error:null};
+   }catch(e){this._zcl={...this._zcl,error:String(e.message||e)};}
+   finally{this._configBusy=false;this.requestUpdate();}
+ }
  async configureReportingZcl(d,c,a,minRaw,maxRaw,changeRaw) {
    if(!this.admin||this._configBusy||d.status==='offline')return;
    const min=Number(minRaw),max=Number(maxRaw),change=Number(changeRaw);
@@ -318,9 +330,9 @@ class ZCCPanel extends LitElement {
    if(!await confirmPrompt(this, 'Configurare il reporting ZCL per '+(a.name||a.id)+' su '+d.name+'?'))return;
    this._configBusy=true;this.requestUpdate();
    try{
-     const result=await this._hass.callWS({type:'zigbee_control_center/configure_reporting',ieee:d.id,endpoint_id:c.endpoint_id,cluster_id:c.id,cluster_type:c.type,attribute_id:a.id,min_interval:min,max_interval:max,reportable_change:change});
+     const result=await this._hass.callWS({type:'zigbee_control_center/configure_reporting',ieee:d.id,endpoint_id:c.endpoint_id,cluster_id:c.id,cluster_type:c.type,attribute_id:a.id,min_interval:min,max_interval:max,reportable_change:change,confirm:true});
      if(!result.success)throw new Error('ZCL status: '+result.status);
-     this._zcl={...this._zcl,reporting:[...(this._zcl.reporting||[]),{cluster:c.name||String(c.id),cluster_id:c.id,attributes:[{id:a.id,name:a.name,min,max,change,status:result.status}]}],success:'Reporting configurato dal dispositivo (SUCCESS).',error:null};
+     this._zcl={...this._zcl,reporting:[...(this._zcl.reporting||[]),{cluster:c.name||String(c.id),cluster_id:c.id,attributes:[{id:a.id,name:a.name,min,max,change,status:result.status}]}],success:result.journal_status==='reporting_verified'?'Reporting riletto e verificato.':result.journal_status==='acknowledged'?'Conferma ZCL ricevuta, rilettura non disponibile.':'Rilettura differente dal valore richiesto.',error:null};
    }catch(e){this._zcl={...this._zcl,error:String(e.message||e)};}
    finally{this._configBusy=false;this.requestUpdate();}
  }
@@ -368,6 +380,7 @@ class ZCCPanel extends LitElement {
       </div>
       ${c.type==='in'?html`
        <div class="zcl-reporting">
+        <button ?disabled=${this._configBusy||!this.admin||d.status==='offline'} @click=${ev=>this.readReportingZcl(d,c,a,ev.currentTarget.closest('.zcl-attribute'))}>Leggi reporting</button>
         <label>Minimo (secondi)<input type="number" min="0" max="65535" step="1" data-report-min ?disabled=${this._configBusy||!this.admin||d.status==='offline'}></label>
         <label>Massimo (secondi)<input type="number" min="0" max="65535" step="1" data-report-max ?disabled=${this._configBusy||!this.admin||d.status==='offline'}></label>
         <label>Variazione<input type="number" min="0" max="4294967295" step="1" data-report-change ?disabled=${this._configBusy||!this.admin||d.status==='offline'}></label>
