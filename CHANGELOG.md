@@ -1,3 +1,15 @@
+# Changelog
+
+## 1.0.0-rc.18
+
+- Final candidate for hardware acceptance; not a stable release.
+- Backend anomaly monitoring every five minutes, two-sample confirmation, persistent 200-event history, optional local notifications and Home Assistant automation events.
+- Diagnostics center with aggregate support export designed to exclude identifiers, credentials and raw error text.
+- Compatible-group configuration edits; guarded journaled integer ZCL writes and reporting readback/restoration when previous values are known, subject to the documented stack guards.
+- Managed topology scan guards for the two documented stacks.
+- Dashboard gallery generated from the actual panel in Chromium with synthetic data; expanded bilingual user guide and dependency documentation.
+- Physical-device, Safari and upgrade acceptance remain required before 1.0.0.
+
 ## 1.0.0-rc.17
 
 - Persistent reporting and configuration-entity journal (last 500 operations).
@@ -31,7 +43,6 @@
 - Shared UI 4.1.0: mobile detail layout, action menu, device icons and technical labels.
 - Expanded responsive UI regression tests. Live Home Assistant validation pending.
 
-# Changelog
 
 ## 1.0.0-rc.2
 
