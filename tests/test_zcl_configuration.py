@@ -67,3 +67,24 @@ class AttributeTests(unittest.IsolatedAsyncioTestCase):
             definition.access = Access.Read
             with self.assertRaises(ValueError):
                 adapter.validate_integer_write(definition, 1)
+
+
+class ReportingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_reporting_read(self):
+        definition = types.SimpleNamespace(id=1,zcl_type=33)
+        cfg = types.SimpleNamespace(attrid=1,direction=0,datatype=33,min_interval=30,max_interval=300,reportable_change=10)
+        cluster = types.SimpleNamespace(general_command=AsyncMock(return_value=[[types.SimpleNamespace(status=0,config=cfg)]]),_get_effective_manufacturer_code=lambda d:None)
+        analog=object()
+        foundation=types.SimpleNamespace(ReadReportingConfigRecord=lambda **kw:kw,ReportingDirection=types.SimpleNamespace(SendReports=0),GeneralCommand=types.SimpleNamespace(Read_Reporting_Configuration=8),Status=types.SimpleNamespace(SUCCESS=0),DataType=types.SimpleNamespace(from_type_id=lambda n:types.SimpleNamespace(type_class=analog)),Analog=analog)
+        zcl=types.ModuleType("zigpy.zcl")
+        zcl.foundation=foundation
+        with patch.dict(sys.modules,{"zigpy":types.ModuleType("zigpy"),"zigpy.zcl":zcl}),patch.object(adapter,"resolve_attribute",return_value=(cluster,definition)):
+            result=await adapter.read_reporting(None,"device",1,1026,"in",1)
+            self.assertEqual(result,{"min":30,"max":300,"change":10})
+            cfg.attrid=2
+            with self.assertRaises(ValueError):
+                await adapter.read_reporting(None,"device",1,1026,"in",1)
+            cfg.attrid=1
+            cluster.general_command.return_value=[[types.SimpleNamespace(status=1,config=cfg)]]
+            with self.assertRaises(ValueError):
+                await adapter.read_reporting(None,"device",1,1026,"in",1)
