@@ -63,3 +63,17 @@ class Reliability(unittest.IsolatedAsyncioTestCase):
             j=m.start(); await saving.wait(); self.assertEqual(m.state['status'],'saving'); await m.cancel(j['id']); self.assertTrue(m.snapshot()['active']); release.set(); await m.task
         self.assertTrue(m.state['saved']); self.assertEqual(m.state['status'],'completed')
 
+
+
+class TopologyCompatibility(unittest.TestCase):
+    def test_exact_supported_stacks(self):
+        for core,zha,zigpy,allowed in [('2026.10.4','2.3.1','2.3.0',True),('2026.12.2','2.5.2','2.5.2',True),('2026.12.2','2.3.1','2.5.2',False),('2026.12.3','2.5.2','2.5.2',False)]:
+            with self.subTest(core=core,zha=zha,zigpy=zigpy), patch.dict(sys.modules,{'homeassistant.const':types.SimpleNamespace(__version__=core)}), patch.object(scan.adapter,'version',side_effect=lambda name: {'zha':zha,'zigpy':zigpy}[name]):
+                if allowed:
+                    scan.adapter.ensure_supported_versions()
+                else:
+                    with self.assertRaises(RuntimeError): scan.adapter.ensure_supported_versions()
+
+    def test_sample_missing_lqi(self):
+        controller=types.SimpleNamespace(devices={1:types.SimpleNamespace(ieee='a',lqi=120),2:types.SimpleNamespace(ieee='b'),3:types.SimpleNamespace()})
+        self.assertEqual(scan.adapter.sample(controller),[{'ieee':'a','lqi':120},{'ieee':'b','lqi':None}])
