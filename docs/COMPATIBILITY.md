@@ -1,12 +1,11 @@
 # Compatibility and release gates
 
-| Core | Status |
-|---|---|
-| 2026.10.4 | Baseline used during development; real installation tests still required for 0.11.0 |
-| 2026.12.2 | Upstream source reviewed, not runtime-certified |
+| Core | ZHA | zigpy | Managed topology scan | Direct ZCL integer write and custom reporting |
+|---|---|---|---|---|
+| 2026.10.4 | 2.3.1 | 2.3.0 | Allowed by version guard | Blocked |
+| 2026.12.2 | 2.5.2 | 2.5.2 | Allowed by version guard; upstream source reviewed | Allowed by version guard; upstream source reviewed |
+| Other combinations | — | — | Blocked | Blocked |
 
-Core 2026.12.2 ships ZHA 2.5.2 instead of 2.3.1; the managed radio adapter remains fail-closed until a real coordinator test validates the new combination.
+These are code-level compatibility guards, not hardware certification. Inventory via ZHA WebSocket is separate. A completed scan does not establish that every router responded or every cached LQI is fresh. Missing LQI remains missing. Integer ZCL writes require readable and writable attributes and verified radio readback. Reporting restoration requires a known previous configuration and matching current readback.
 
-GitHub runs unit tests with mocked HA objects, native UI adapter tests, syntax/version checks, Hassfest and HACS. These do not replace browser and hardware tests.
-
-Before 1.0: clean installation, HACS upgrade, restart persistence, theme and iPhone review, translated UI review, controlled functional tests on supported Core versions.
+GitHub runs unit tests with mocked objects, UI tests, syntax checks, Hassfest and HACS. Real coordinator and device tests, clean install, upgrade persistence and mobile review remain mandatory acceptance gates before stable release. See [release checklist](RELEASE_CHECKLIST.md).
