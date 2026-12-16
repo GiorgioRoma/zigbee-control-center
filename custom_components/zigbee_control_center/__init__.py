@@ -17,7 +17,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 
 from .scan_manager import ScanManager
 from .history_store import ZigbeeHistoryStore
-from .native_reporting_adapter import configure_reporting
+from .native_reporting_adapter import (configure_reporting, resolve_attribute, read_integer_attribute, validate_integer_write, write_integer_attribute)
 
 DOMAIN = "zigbee_control_center"
 PANEL_PATH = "zigbee-control-center-native"
@@ -279,6 +279,55 @@ async def websocket_configuration_entity(hass, connection, msg):
         connection.send_error(msg["id"], "configuration_error", str(exc))
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/configuration_attribute",
+    probatio.Required("ieee"): str,
+    probatio.Required("endpoint_id"): int,
+    probatio.Required("cluster_id"): int,
+    probatio.Required("cluster_type"): str,
+    probatio.Required("attribute_id"): int,
+    probatio.Required("value"): int,
+    probatio.Required("confirm"): bool,
+    probatio.Optional("restore_id"): str,
+})
+@websocket_api.async_response
+async def websocket_configuration_attribute(hass, connection, msg):
+    """Record the real previous radio value before any write."""
+    event = None
+    journal = configuration_journal(hass)
+    lock = hass.data[DOMAIN].setdefault("configuration_write_lock", asyncio.Lock())
+    try:
+        if not msg["confirm"]:
+            raise ValueError("Explicit confirmation required")
+        async with lock:
+            address = {key: msg[key] for key in ("ieee", "endpoint_id", "cluster_id", "cluster_type", "attribute_id")}
+            cluster, definition = resolve_attribute(hass, **address)
+            value = msg["value"]
+            validate_integer_write(definition, value)
+            before = await read_integer_attribute(cluster, definition)
+            validate_integer_write(definition, before)
+            restore_id = msg.get("restore_id")
+            if restore_id:
+                source = next((r for r in await journal.list() if r["id"] == restore_id), None)
+                if not source or source.get("kind") != "attribute" or source.get("status") != "radio_verified" or any(source.get(k) != v for k,v in address.items()) or source.get("before") != value or source.get("after") != before:
+                    raise ValueError("Restore refused: attribute identity or current radio value differs")
+            event = dict(id=uuid.uuid4().hex,time=time.time(),kind="attribute",**address,name=definition.name,before=before,requested=value,after=None,status="pending",restore_id=restore_id)
+            await journal.put(event)
+            event["after"] = await write_integer_attribute(cluster, definition, value)
+            event["status"] = "radio_verified" if event["after"] == value else "unconfirmed"
+            await journal.put(event)
+            connection.send_result(msg["id"], event)
+    except Exception as exc:
+        if event is not None:
+            event["status"] = "unconfirmed"
+            try:
+                await journal.put(event)
+            except Exception:
+                logging.getLogger(__name__).exception("Configuration journal unavailable")
+        connection.send_error(msg["id"], "configuration_error", str(exc))
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Register the panel and initialize independent persistent history."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -306,6 +355,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, websocket_configure_reporting)
         websocket_api.async_register_command(hass, websocket_configuration_history)
         websocket_api.async_register_command(hass, websocket_configuration_entity)
+        websocket_api.async_register_command(hass, websocket_configuration_attribute)
         websocket_api.async_register_command(hass, websocket_scan_start)
         websocket_api.async_register_command(hass, websocket_scan_status)
         websocket_api.async_register_command(hass, websocket_scan_cancel)
