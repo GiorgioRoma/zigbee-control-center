@@ -16,6 +16,9 @@ from homeassistant.helpers.storage import Store
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .scan_manager import ScanManager
+from .anomaly_monitor import AnomalyMonitor
+from datetime import timedelta
+from homeassistant.helpers.event import async_track_time_interval
 from .history_store import ZigbeeHistoryStore
 from .native_reporting_adapter import (configure_reporting, read_reporting, resolve_attribute, read_integer_attribute, validate_integer_write, write_integer_attribute)
 
@@ -366,6 +369,50 @@ async def websocket_configuration_attribute(hass, connection, msg):
         connection.send_error(msg["id"], "configuration_error", str(exc))
 
 
+async def collect_anomalies(hass):
+    from homeassistant.helpers import entity_registry as er
+    registry=er.async_get(hass)
+    entries=[e for e in registry.entities.values() if e.platform=="zha" and not e.disabled_by]
+    # Battery sensors and unavailable entities, not a radio-level device count.
+    batteries=set()
+    unavailable=set()
+    for entry in entries:
+        state=hass.states.get(entry.entity_id)
+        if state is None:
+            continue
+        if state.state=="unavailable" and entry.device_id:
+            unavailable.add(entry.device_id)
+        if state.attributes.get("device_class")=="battery" and entry.device_id:
+            try:
+                if 0<=float(state.state)<=20:
+                    batteries.add(entry.device_id)
+            except (TypeError,ValueError):
+                pass
+    journal=await configuration_journal(hass).list()
+    manager=hass.data[DOMAIN]["scan_manager"]
+    return {
+        "zha_unavailable_entities":len(unavailable) if entries else None,
+        "battery_low":len(batteries) if entries else None,
+        "scan_failed":int(manager.state.get("status")=="failed") if not manager.snapshot()["active"] else None,
+        "configuration_unconfirmed":sum(r.get("status")=="unconfirmed" and time.time()-r.get("time",0)<86400 for r in journal),
+    }
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"):f"{DOMAIN}/anomalies",probatio.Optional("enabled"):bool,probatio.Optional("notify"):bool})
+@websocket_api.async_response
+async def websocket_anomalies(hass,connection,msg):
+    monitor=hass.data.get(DOMAIN,{}).get("anomaly_monitor")
+    if monitor is None or monitor.closed:
+        return connection.send_error(msg["id"],"unavailable","Integration unavailable")
+    try:
+        if "enabled" in msg or "notify" in msg:
+            await monitor.configure(msg.get("enabled",monitor.enabled),msg.get("notify",monitor.notify))
+        connection.send_result(msg["id"],monitor.snapshot())
+    except Exception as exc:
+        connection.send_error(msg["id"],"anomaly_error",str(exc))
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Register the panel and initialize independent persistent history."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -382,6 +429,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     manager = domain_data["scan_manager"] = ScanManager(hass, history_store, domain_data["history_lock"])
     await manager.load_journal()
     domain_data["entry"] = entry
+    monitor=domain_data["anomaly_monitor"]=AnomalyMonitor(hass,DOMAIN,lambda:collect_anomalies(hass))
+    await monitor.load()
+    entry.async_on_unload(async_track_time_interval(hass,monitor.tick,timedelta(minutes=5)))
     try:
         await manager.configure(entry.options.get("auto_scan", False), entry.options.get("scan_minutes", 60))
     except Exception as exc:
@@ -389,6 +439,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         logging.getLogger(__name__).warning("Scansione automatica non avviata: %s", exc)
 
     if not domain_data.get("websocket_registered"):
+        websocket_api.async_register_command(hass, websocket_anomalies)
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
         websocket_api.async_register_command(hass, websocket_read_reporting)
@@ -407,7 +458,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         folder = Path(__file__).parent / "frontend"
         assets = [
             "panel.js", "zcc-inventory.js", "zha-adapter.js", "cc-ui.js",
-            "cc-lit-runtime.js", "cc-lit-advanced.js",
+            "cc-lit-runtime.js", "cc-lit-advanced.js", "cc-support.js",
         ]
         await hass.http.async_register_static_paths([
             StaticPathConfig(f"{ASSET_PREFIX}/{name}", str(folder / name), False)
@@ -433,6 +484,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    await hass.data[DOMAIN]["anomaly_monitor"].close()
     await hass.data[DOMAIN]["scan_manager"].close()
     frontend.async_remove_panel(hass, PANEL_PATH)
     frontend.async_remove_panel(hass, LEGACY_PANEL_PATH)
