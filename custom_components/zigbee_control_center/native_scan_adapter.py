@@ -6,7 +6,8 @@ import inspect
 def ensure_supported_versions():
     """Fail closed unless the internal ZHA/zigpy APIs match the tested stack."""
     from homeassistant.const import __version__
-    if __version__ != '2026.10.4' or version('zha') != '2.3.1' or version('zigpy') != '2.3.0':
+    stack = (__version__, version('zha'), version('zigpy'))
+    if stack not in {('2026.10.4', '2.3.1', '2.3.0'), ('2026.12.2', '2.5.2', '2.5.2')}:
         raise RuntimeError('Versioni ZHA/Core/zigpy non validate per operazioni radio gestite')
 
 
@@ -29,7 +30,7 @@ def resolve(hass):
 
 
 def sample(controller):
-    return [{'ieee': str(d.ieee), 'lqi': d.lqi} for d in controller.devices.values()]
+    return [{'ieee': str(d.ieee), 'lqi': getattr(d, 'lqi', None)} for d in controller.devices.values() if getattr(d, 'ieee', None) is not None]
 
 
 def topology_summary(controller):
