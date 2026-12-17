@@ -1,3 +1,4 @@
+import {localizeTemplate} from './cc-localization.js';
 import {maintenanceCss,maintenanceAnomalies} from './cc-ui.js';
 import {supportReport,downloadReport} from './cc-support.js';
 import './cc-lit-advanced.js';
@@ -542,7 +543,8 @@ class ZCCPanel extends LitElement {
     return html`<cc-ha-card class="cc-card"><h2>Distribuzione terminali</h2><div class="cc-table-wrap">${diagnosticTable(["Coordinatore / router", "Terminali collegati", "Rotte attive", "Vicini"],(fragments(routers.map(d => [html`<cc-ha-action @click=${()=>this.go(d.id)}>${e(d.name)}</cc-ha-action>`,html`${d.children.length}`,html`${e(d.routes)}`,html`${d.neighbors.length}`]))))}</div></cc-ha-card>`;
   }
 
-  render() {
+  render(){return localizeTemplate(this.renderContent(),this._hass?.language);}
+  renderContent(){
     const data = this.data, ds = data.devices, avail = data.available, find = id => data.byId.get(id), detail = find(this.selected);
     const low = ds.filter(d => d.battery !== null && d.battery <= 20);
     const count = status => ds.filter(d => d.status === status).length;
