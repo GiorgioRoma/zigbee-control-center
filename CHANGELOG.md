@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0 — 2026-12-17
+
+- First stable release, based on the validated RC19.
+- Native ZHA inventory, topology, battery and LQI history, configuration and guarded ZCL reporting, diagnostics and anomaly monitoring.
+- Italian/English dashboard and 16 English documentation screenshots (candidate captures with synthetic data).
+- Stable publication authorized by the maintainer; physical-device acceptance and Safari testing remain unverified. Existing radio stack version guards remain enforced.
+
 ## 1.0.0-rc.19
 
 - English and Italian dashboard localization, including inventory, device configuration, shared controls, history and diagnostics.
