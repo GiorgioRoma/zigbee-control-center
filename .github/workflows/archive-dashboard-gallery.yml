@@ -17,13 +17,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh api repos/${{ github.repository }}/actions/runs/49729165617 --jq .conclusion)" = success
-          test "$(gh api repos/${{ github.repository }}/actions/runs/49729165617 --jq .head_sha)" = 22e10c53069eb0afba8c0723183f04f9f90bb869
+          test "$(gh api repos/${{ github.repository }}/actions/runs/49995315011 --jq .conclusion)" = success
+          test "$(gh api repos/${{ github.repository }}/actions/runs/49995315011 --jq .head_sha)" = e55a7efeb07a263d234f44a6406bd4268358e2b1
       - name: Retrieve gallery
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 49729165617 --name dashboard-screenshots --dir /tmp/gallery
+          gh run download 49995315011 --name dashboard-screenshots --dir /tmp/gallery
           test "$(find /tmp/gallery -type f -name '*.png' | wc -l)" -eq 16
           mkdir -p docs/screenshots
           for section in overview devices configuration diagnostics; do
@@ -39,6 +39,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/screenshots
           if ! git diff --cached --quiet; then
-            git commit -m "Archive 16 validated demo dashboard screenshots"
+            git commit -m "Archive 16 validated English dashboard screenshots"
             git push origin HEAD:release/1.0.0-preparation
           fi
