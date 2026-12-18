@@ -498,6 +498,22 @@ class ZCCPanel extends LitElement {
    }catch(e){if(this._smartZcl===token)this._smartZcl={id:d.id,rows:[],loading:false,error:String(e.message||e)};}
    finally{this.requestUpdate();}
  }
+ async readSmartZcl(d,endpoint) {
+   const z=this._smartZcl;
+   if(!this.admin||this._configBusy||d.status==='offline'||d.manufacturer!=='_TZ3000_m8f3z8ju'||d.model!=='TS000F'||z?.id!==d.id||z.loading||!z.rows.some(r=>r.endpoint===endpoint))return;
+   this._configBusy=true;this.requestUpdate();
+   let result;
+   try{
+     const raw=await readClusterAttribute(this._hass,d.id,endpoint,0xE001,'in',0xD030);
+     const modes=['Toggle','State','Momentary'];
+     const value=typeof raw==='number'&&Number.isInteger(raw)?modes[raw]:modes.find(m=>raw===m||raw==='ExternalSwitchType.'+m);
+     result=value?{value,error:null}:{value:null,error:this.tr('Valore non riconosciuto o non disponibile','Unrecognized or unavailable value')};
+   }catch(e){result={value:null,error:String(e.message||e)};}
+   finally{
+     if(this._smartZcl===z)this._smartZcl={...z,rows:z.rows.map(r=>r.endpoint===endpoint?{...r,...result}:r)};
+     this._configBusy=false;this.requestUpdate();
+   }
+ }
  smartConfigurationView(d) {
    const items=this.configurationEntities(d).filter(item=>this.smartConfigurationLabel(item));
    const candidate=d.manufacturer==='_TZ3000_m8f3z8ju'&&d.model==='TS000F'&&!items.some(item=>item.registry?.translation_key==='external_switch_type');
@@ -507,7 +523,7 @@ class ZCCPanel extends LitElement {
    ${items.map(item=>this.configurationRow(d,item,this.smartConfigurationLabel(item)))}
    ${candidate?html`<div class="z-setting"><div><strong>${this.tr('Tipo interruttore esterno','External switch type')}</strong><p>0xE001 / 0xD030</p><small>${this.tr('Candidato ZCL: scrittura intelligente non abilitata.','ZCL candidate: smart writing is not enabled.')}</small></div><button ?disabled=${!this.admin||this._configBusy||Boolean(z?.loading)} @click=${()=>this.detectSmartZcl(d)}>${this.tr('Verifica metadati','Check metadata')}</button></div>
    ${z?.error?html`<p class="bad">${z.error}</p>`:nothing}
-   ${z&&!z.loading&&!z.error?html`<p>${this.tr('Endpoint rilevati','Detected endpoints')}: ${z.rows.map(r=>r.endpoint).join(', ')||'—'}</p>`:nothing}`:nothing}
+   ${z&&!z.loading&&!z.error?html`<p>${this.tr('Endpoint rilevati','Detected endpoints')}: ${z.rows.map(r=>r.endpoint).join(', ')||'—'}</p>${z.rows.map(r=>html`<div class="z-setting"><div><strong>Endpoint ${r.endpoint}</strong><p>${r.value||this.tr('Non letto','Not read')}</p>${r.error?html`<small class="bad">${r.error}</small>`:nothing}</div><button ?disabled=${!this.admin||this._configBusy||d.status==='offline'} @click=${()=>this.readSmartZcl(d,r.endpoint)}>${this.tr('Leggi valore','Read value')}</button></div>`)}`:nothing}`:nothing}
    ${!items.length&&!candidate?html`<p>${this.tr('Nessun parametro riconosciuto; consulta la configurazione nativa.','No recognized settings; check native configuration.')}</p>`:nothing}
    </cc-ha-card>`;
  }
