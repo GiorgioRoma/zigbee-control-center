@@ -461,6 +461,7 @@ class ZCCPanel extends LitElement {
  smartConfigurationLabel(item) {
    const key=item.registry?.translation_key;
    const labels={
+     power_on_state:['Stato dopo blackout','Power-on behavior'],
      power_on_behavior:['Stato dopo blackout','Power-on behavior'],
      startup_behavior:['Stato dopo blackout','Power-on behavior'],
      start_up_on_off:['Stato dopo blackout','Power-on behavior'],
@@ -551,14 +552,37 @@ class ZCCPanel extends LitElement {
    const items=this.configurationEntities(d).filter(item=>!this.smartConfigurationLabel(item));
    return html`<cc-ha-card class="cc-card"><h2>${this.tr('Altri parametri nativi','Other native settings')} · ${d.name}</h2><p class="cc-caption">${this.tr('Parametri ZHA non classificati dal catalogo intelligente.','ZHA settings not classified by the smart catalog.')}</p>${items.length?items.map(item=>this.configurationRow(d,item)):html`<p>${this.tr('Nessun altro parametro nativo.','No other native settings.')}</p>`}</cc-ha-card>`;
  }
+ batchConfigurationAvailable(d,item) {
+   const state=item?.state,a=state?.attributes||{},domain=item?.id?.split('.')[0];
+   if(d.status!=='online'||!state||item.registry?.disabled_by||['unknown','unavailable'].includes(state.state))return false;
+   if(domain==='select')return Array.isArray(a.options)&&a.options.includes(state.state);
+   if(domain==='switch')return ['on','off'].includes(state.state);
+   if(domain==='number')return a.min!=null&&a.max!=null&&Number.isFinite(Number(a.min))&&Number.isFinite(Number(a.max))&&Number(a.step)>0&&Number(a.max)>=Number(a.min)&&String(state.state).trim()!==''&&Number.isFinite(Number(state.state));
+   return false;
+ }
+ batchConfigurationSignature(d,item) {
+   const a=item.state?.attributes||{},key=item.registry?.translation_key;
+   // Do not infer identity from user names or translated original names.
+   if(!key||!d.model||d.model==='—'||!d.manufacturer||d.manufacturer==='—')return null;
+   return JSON.stringify([d.manufacturer,d.model,item.id.split('.')[0],key,a.min,a.max,a.step,a.options]);
+ }
+ batchConfigurationValue(item,raw) {
+   const domain=item.id.split('.')[0],a=item.state.attributes||{};
+   if(domain==='select')return Array.isArray(a.options)&&a.options.includes(raw);
+   if(domain==='switch')return ['off','on'].includes(raw);
+   if(domain!=='number'||String(raw).trim()==='')return false;
+   const n=Number(raw),min=Number(a.min),max=Number(a.max),step=Number(a.step);
+   return Number.isFinite(n)&&n>=min&&n<=max&&step>0&&Math.abs((n-min)/step-Math.round((n-min)/step))<1e-7;
+ }
  async applyConfigurationBatch(rows,raw){
    if(!this.admin||this._configBusy||!rows.length||String(raw).trim()==='')return;
-   const targets=rows.filter(({d,item})=>d.status==='online'&&item.state&&!['unknown','unavailable'].includes(item.state.state));
-   if(!targets.length)return;
-   if(!await confirmPrompt(this,'Applicare il valore '+raw+' a '+targets.length+' entità selezionate? Ogni dispositivo verrà validato separatamente.'))return;
+   const targets=rows.filter(({d,item})=>this.batchConfigurationAvailable(d,item));
+   const signature=targets.length?this.batchConfigurationSignature(targets[0].d,targets[0].item):null;
+   if(!signature||targets.length!==rows.length||new Set(targets.map(({d})=>d.id)).size!==targets.length||targets.some(({d,item})=>this.batchConfigurationSignature(d,item)!==signature||!this.batchConfigurationValue(item,String(raw))))return;
    this._configBusy=true;this.requestUpdate();
    const outcomes=[];
    try{
+     if(!await confirmPrompt(this,'Applicare il valore '+raw+' a '+targets.length+' entità selezionate? Ogni dispositivo verrà validato separatamente.'))return;
      for(const {d,item} of targets){
        try{const r=await this._hass.callWS({type:'zigbee_control_center/configuration_entity',entity_id:item.id,value:String(raw),confirm:true});outcomes.push({name:d.name,id:item.id,status:r.status});}
        catch(e){outcomes.push({name:d.name,id:item.id,status:String(e.message||e)});}
@@ -567,18 +591,19 @@ class ZCCPanel extends LitElement {
  }
  configurationOverview(data) {
    const rows=data.devices.filter(d=>this.configurationEntities(d).length);
-   const candidates=rows.flatMap(d=>this.configurationEntities(d).map(item=>({d,item}))).filter(({item})=>item.state);
-   const signature=({d,item})=>JSON.stringify([d.manufacturer,d.model,item.id.split('.')[0],item.registry?.translation_key||item.registry?.original_name||item.id,item.state.attributes?.min,item.state.attributes?.max,item.state.attributes?.step,item.state.attributes?.options]);
+   const candidates=rows.flatMap(d=>this.configurationEntities(d).map(item=>({d,item}))).filter(({d,item})=>this.batchConfigurationAvailable(d,item));
    const groups=new Map();
-   for(const row of candidates){const key=signature(row);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row);}
-   const compatible=[...groups].filter(([,rs])=>rs.length>1);
-   const key=this._batchKey||compatible[0]?.[0], matches=groups.get(key)||[];
-   const selected=matches.filter(({d,item})=>this._batchSelected?.has(item.id)&&d.status==='online');
+   for(const row of candidates){const key=this.batchConfigurationSignature(row.d,row.item);if(!key)continue;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row);}
+   // Multiple identical parameters on a single multi-channel device are ambiguous.
+   const compatible=[...groups].filter(([,rs])=>rs.length>1&&new Set(rs.map(r=>r.d.id)).size===rs.length);
+   const key=compatible.some(([k])=>k===this._batchKey)?this._batchKey:compatible[0]?.[0], matches=compatible.find(([k])=>k===key)?.[1]||[];
+   const selected=matches.filter(({d,item})=>this._batchSelected?.has(item.id)&&this.batchConfigurationAvailable(d,item));
+   const item=matches[0]?.item,domain=item?.id.split('.')[0],attrs=item?.state.attributes||{};
    return html`<cc-ha-card class="cc-card"><h2>Configurazioni dispositivi</h2><p class="cc-caption">Dispositivi con parametri esposti da ZHA: ${rows.length}</p>${rows.map(d=>html`<div class="z-setting"><span>${d.name} · ${this.configurationEntities(d).length} parametri</span><button @click=${()=>{this.go(d.id);this.detailTab='configuration';}}>Configura</button></div>`)}</cc-ha-card>
    <cc-ha-card class="cc-card"><h2>Configurazione multipla</h2><p class="cc-caption">Solo entità con stesso produttore, modello, parametro e vincoli. I dispositivi offline sono esclusi.</p>
-   ${compatible.length?html`<select aria-label="Parametro comune" .value=${key} @change=${ev=>{this._batchKey=ev.target.value;this._batchSelected=new Set();this._batchOutcomes=[];this.requestUpdate();}}>${compatible.map(([k,rs])=>html`<option value=${k} ?selected=${k===key}>${rs[0].d.model} · ${rs[0].item.registry?.original_name||rs[0].item.id} (${rs.length})</option>`)}</select>
+   ${compatible.length?html`<select aria-label="Parametro comune" .value=${key} @change=${ev=>{this._batchKey=ev.target.value;this._batchSelected=new Set();this._batchOutcomes=[];this.requestUpdate();}}>${compatible.map(([k,rs])=>html`<option value=${k} ?selected=${k===key}>${rs[0].d.model} · ${this.smartConfigurationLabel(rs[0].item)||rs[0].item.registry?.original_name||rs[0].item.id} (${rs.length})</option>`)}</select>
    ${matches.map(({d,item})=>html`<div class="z-setting"><label><input type="checkbox" ?checked=${this._batchSelected?.has(item.id)} ?disabled=${this._configBusy||d.status!=='online'||['unknown','unavailable'].includes(item.state.state)} @change=${ev=>{this._batchSelected=new Set(this._batchSelected||[]);ev.target.checked?this._batchSelected.add(item.id):this._batchSelected.delete(item.id);this.requestUpdate();}}> ${d.name}</label><span>${item.state.state}</span></div>`)}
-   <div class="z-actions"><input id="batch-value" aria-label="Nuovo valore" placeholder="Nuovo valore"><button ?disabled=${!this.admin||this._configBusy||!selected.length} @click=${ev=>this.applyConfigurationBatch(selected,ev.currentTarget.parentElement.querySelector('input').value)}>Applica a ${selected.length}</button></div>`:html`<p>Nessun gruppo di parametri compatibili.</p>`}
+   <div class="z-actions">${domain==="number"?html`<input id="batch-value" type="number" aria-label=${this.tr("Nuovo valore","New value")} min=${attrs.min} max=${attrs.max} step=${attrs.step} placeholder=${this.tr("Nuovo valore","New value")}>`:html`<select id="batch-value" aria-label=${this.tr("Nuovo valore","New value")}><option value="">${this.tr("Seleziona valore","Select value")}</option>${(domain==="switch"?["off","on"]:attrs.options||[]).map(v=>html`<option value=${v}>${v}</option>`)}</select>`}<button ?disabled=${!this.admin||this._configBusy||!selected.length} @click=${ev=>this.applyConfigurationBatch(selected,ev.currentTarget.parentElement.querySelector('#batch-value').value)}>Applica a ${selected.length}</button></div>`:html`<p>Nessun gruppo di parametri compatibili.</p>`}
    ${(this._batchOutcomes||[]).map(r=>html`<div class="z-setting"><span>${r.name} · ${r.id}</span><span>${r.status==='state_verified'?'Stato HA verificato':r.status}</span></div>`)}</cc-ha-card>${this.configurationHistoryView()}`;
  }
 
