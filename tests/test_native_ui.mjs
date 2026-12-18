@@ -44,6 +44,7 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  const smartContext=vm.createContext({
    html:(strings,...values)=>({strings,values}),nothing:null,
    confirmPrompt:async()=>smartContext.confirmWrite,
+   downloadReport:(value,name)=>{smartContext.preventiveBackup=value;smartContext.preventiveName=name;},
    readClusterAttribute:async(...args)=>{smartContext.lastRead=args.slice(1);return smartContext.radioValue;},
    fetchDeviceClusters:async()=>[
      {id:0xE001,type:'in',endpoint_id:1},
@@ -177,3 +178,35 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  assert.match(smart._restoreError,/not confirmed/);
  assert.equal(smart._configBusy,false);
  console.log('PASS: selective restore confirmation, stale state, backend precondition and error handling');
+
+ // Smart ZCL selective restore: stale-radio guard, preventive backup, write and second readback.
+ smart._restoreBackup={schema:'zcc-smart-zcl-configuration',version:1,entries:[]};
+ smart.data={devices:[device]};
+ smart._restoreError='';
+ smart._hass={callWS:async payload=>{smartContext.lastWrite=payload;smartContext.radioValue=payload.value;return {status:'radio_verified',after:payload.value};}};
+ smart.loadConfigurationHistory=async()=>{};
+ const zclEntry={device:device.id,manufacturer:device.manufacturer,model:device.model,endpoint:1,cluster:0xE001,cluster_type:'in',attribute:0xD030,value:2,source:'zha_attribute_read'};
+ const zclRow={entry:zclEntry,device:'Tuya TS000F',current:0,valid:true,changed:true};
+ smartContext.confirmWrite=true;
+ smartContext.radioValue=1;
+ smartContext.lastWrite=undefined;smartContext.preventiveBackup=undefined;
+ await smart.restoreSmartRadioBackupEntry(zclRow);
+ assert.equal(smartContext.lastWrite,undefined);
+ assert.equal(smartContext.preventiveBackup,undefined);
+ assert.match(smart._restoreError,/changed/);
+ smartContext.radioValue=0;
+ smart._restoreError='';
+ await smart.restoreSmartRadioBackupEntry(zclRow);
+ assert.equal(smartContext.lastWrite.smart_switch,true);
+ assert.equal(smartContext.lastWrite.expected_before,0);
+ assert.equal(smartContext.lastWrite.value,2);
+ assert.equal(smartContext.preventiveBackup.schema,'zcc-smart-zcl-configuration');
+ assert.equal(smartContext.preventiveBackup.entries.length,1);
+ assert.equal(smartContext.preventiveBackup.entries[0].value,0);
+ assert.match(smartContext.preventiveName,/pre-restore/);
+ assert.equal(smartContext.radioValue,2);
+ assert.equal(smart._restoreError,'');
+ assert.match(smart.notice,/radio-verified/i);
+ assert.equal(smart._configBusy,false);
+ console.log('PASS: smart ZCL restore blocks stale radio state, downloads pre-write backup, and verifies post-write radio value');
+
