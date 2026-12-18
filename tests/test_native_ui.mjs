@@ -43,6 +43,7 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  assert.ok(startSmart>=0&&endSmart>startSmart);
  const smartContext=vm.createContext({
    html:(strings,...values)=>({strings,values}),nothing:null,
+   confirmPrompt:async()=>smartContext.confirmWrite,
    readClusterAttribute:async(...args)=>{smartContext.lastRead=args.slice(1);return smartContext.radioValue;},
    fetchDeviceClusters:async()=>[
      {id:0xE001,type:'in',endpoint_id:1},
@@ -92,3 +93,25 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  await smart.readSmartZcl({...device,status:'offline'},1);
  assert.equal(smart._smartZcl.rows[0].value,'Momentary');
  console.log('PASS: explicit Tuya reads, enum normalization and endpoint guard');
+
+ smart._hass={callWS:async payload=>{smartContext.lastWrite=payload;return smartContext.writeReply;}};
+ smartContext.confirmWrite=false;
+ await smart.writeSmartZcl(device,1,'Toggle');
+ assert.equal(smartContext.lastWrite,undefined);
+ smartContext.confirmWrite=true;
+ await smart.writeSmartZcl(device,2,'Toggle');
+ await smart.writeSmartZcl(device,1,'invalid');
+ await smart.writeSmartZcl({...device,status:'offline'},1,'Toggle');
+ assert.equal(smartContext.lastWrite,undefined);
+ smartContext.writeReply={status:'radio_verified',after:0};
+ await smart.writeSmartZcl(device,1,'Toggle');
+ assert.equal(smartContext.lastWrite.expected_before,2);
+ assert.equal(smartContext.lastWrite.smart_switch,true);
+ assert.equal(smartContext.lastWrite.value,0);
+ assert.equal(smart._smartZcl.rows[0].value,'Toggle');
+ smartContext.writeReply={status:'unconfirmed',after:0};
+ await smart.writeSmartZcl(device,1,'State');
+ assert.equal(smart._smartZcl.rows[0].value,null);
+ assert.ok(smart._smartZcl.rows[0].error);
+ assert.equal(smart._configBusy,false);
+ console.log('PASS: smart writes require confirmation, known endpoint and valid mode; readback failure invalidates state');
