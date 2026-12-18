@@ -43,7 +43,7 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  assert.ok(startSmart>=0&&endSmart>startSmart);
  const smartContext=vm.createContext({
    html:(strings,...values)=>({strings,values}),nothing:null,
-   confirmPrompt:async()=>smartContext.confirmWrite,
+   confirmPrompt:async()=>smartContext.confirmSequence?.length?smartContext.confirmSequence.shift():smartContext.confirmWrite,
    downloadReport:(value,name)=>{smartContext.preventiveBackup=value;smartContext.preventiveName=name;},
    readClusterAttribute:async(...args)=>{smartContext.lastRead=args.slice(1);return smartContext.radioValue;},
    fetchDeviceClusters:async()=>[
@@ -197,6 +197,14 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  assert.match(smart._restoreError,/changed/);
  smartContext.radioValue=0;
  smart._restoreError='';
+ smartContext.confirmSequence=[true,false];
+ smartContext.lastWrite=undefined;smartContext.preventiveBackup=undefined;
+ await smart.restoreSmartRadioBackupEntry(zclRow);
+ assert.equal(smartContext.preventiveBackup.schema,'zcc-smart-zcl-configuration');
+ assert.equal(smartContext.lastWrite,undefined);
+ assert.equal(smart._restoreError,'');
+ smartContext.confirmSequence=null;
+ smartContext.confirmWrite=true;
  await smart.restoreSmartRadioBackupEntry(zclRow);
  assert.equal(smartContext.lastWrite.smart_switch,true);
  assert.equal(smartContext.lastWrite.expected_before,0);
