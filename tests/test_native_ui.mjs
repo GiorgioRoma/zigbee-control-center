@@ -186,6 +186,7 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  smart._hass={callWS:async payload=>{smartContext.lastWrite=payload;smartContext.radioValue=payload.value;return {status:'radio_verified',after:payload.value};}};
  smart.loadConfigurationHistory=async()=>{};
  const zclEntry={device:device.id,manufacturer:device.manufacturer,model:device.model,endpoint:1,cluster:0xE001,cluster_type:'in',attribute:0xD030,value:2,source:'zha_attribute_read'};
+ smart._restoreBackup.entries=[zclEntry];
  const zclRow={entry:zclEntry,device:'Tuya TS000F',current:0,valid:true,changed:true};
  smartContext.confirmWrite=true;
  smartContext.radioValue=1;
