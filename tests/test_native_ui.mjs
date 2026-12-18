@@ -39,7 +39,7 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
 
  // Smart configuration regression: execute actual class methods with a minimal host.
  const startSmart=panel.indexOf(' smartConfigurationLabel(item) {');
- const endSmart=panel.indexOf(' async applyConfigurationBatch',startSmart);
+ const endSmart=panel.indexOf(' configurationOverview(data)',startSmart);
  assert.ok(startSmart>=0&&endSmart>startSmart);
  const smartContext=vm.createContext({
    html:(strings,...values)=>({strings,values}),nothing:null,
@@ -131,3 +131,21 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  assert.equal(smart.batchConfigurationValue(numeric,'11'),false);
  assert.equal(smart.batchConfigurationValue(numeric,''),false);
  console.log('PASS: batch availability, exact compatibility, enum and numeric constraints');
+
+ smart.configurationEntities=()=>[known];
+ const backup=smart.configurationBackup([device]);
+ assert.equal(backup.schema,'zcc-native-configuration');
+ assert.equal(backup.entries.length,1);
+ assert.equal(backup.entries[0].value,'off');
+ assert.equal(smart.configurationRestorePreview(backup,[device])[0].valid,true);
+ assert.equal(smart.configurationRestorePreview(backup,[device])[0].changed,false);
+ const modified=JSON.parse(JSON.stringify(backup));modified.entries[0].value='on';
+ assert.equal(smart.configurationRestorePreview(modified,[device])[0].changed,true);
+ assert.equal(smart.configurationRestorePreview(modified,[{...device,model:'other'}])[0].valid,false);
+ assert.equal(smart.configurationRestorePreview(modified,[])[0].valid,false);
+ modified.entries[0].value='invalid';
+ assert.equal(smart.configurationRestorePreview(modified,[device])[0].valid,false);
+ assert.throws(()=>smart.configurationRestorePreview({...backup,version:99},[device]));
+ assert.throws(()=>smart.configurationRestorePreview({...backup,entries:[backup.entries[0],backup.entries[0]]},[device]));
+ assert.equal(smart.configurationBackup([{...device,status:'offline'}]).entries.length,0);
+ console.log('PASS: private native backup, restore preview, identity and duplicate validation');
