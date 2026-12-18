@@ -252,6 +252,7 @@ def _configuration_state(hass, entity_id):
     probatio.Required("value"): str,
     probatio.Required("confirm"): bool,
     probatio.Optional("restore_id"): str,
+    probatio.Optional("expected_before"): str,
 })
 @websocket_api.async_response
 async def websocket_configuration_entity(hass, connection, msg):
@@ -266,6 +267,8 @@ async def websocket_configuration_entity(hass, connection, msg):
             entity_id = msg["entity_id"]
             state = _configuration_state(hass, entity_id)
             before = state.state
+            if "expected_before" in msg and msg["expected_before"] != before:
+                raise ValueError("Configuration changed: refresh preview before writing")
             value = msg["value"]
             domain = entity_id.split(".", 1)[0]
             payload = {"entity_id": entity_id}
