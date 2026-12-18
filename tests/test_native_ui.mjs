@@ -258,7 +258,8 @@ batchContext.radio.set(batchDevices[1].id+'|1',0);
 await batchHost.inspectSmartZclBatch(batchDevices);
 assert.equal(batchHost._smartBatch.rows.length,3);
 assert.equal(batchHost._smartBatch.rows.filter(r=>!r.error).length,3);
-assert.equal(batchHost._smartBatch.selected.size,3);
+assert.equal(batchHost._smartBatch.selected.size,0);
+batchHost._smartBatch.selected=new Set(batchHost._smartBatch.rows.filter(r=>!r.error).map(r=>r.key));
 assert.equal(batchHost._smartBatch.rows.some(r=>r.model==='TS011F'),false);
 batchHost._smartBatch.mode='Momentary';
 batchContext.radio.set(batchDevices[0].id+'|2',0); // stale after preview: abort before backup and before any write
@@ -272,6 +273,7 @@ console.log('PASS: ZCL batch refuses stale preview before creating backup or wri
 
 batchContext.radio.set(batchDevices[0].id+'|2',1);
 await batchHost.inspectSmartZclBatch(batchDevices);
+batchHost._smartBatch.selected=new Set(batchHost._smartBatch.rows.filter(r=>!r.error).map(r=>r.key));
 batchHost._smartBatch.mode='Momentary';
 batchContext.writes=[];
 batchContext.backup=undefined;
@@ -286,6 +288,7 @@ assert.ok(batchHost._smartBatch.rows.filter(r=>batchHost._smartBatch.selected.ha
 console.log('PASS: ZCL batch creates preventive backup and verifies every endpoint individually');
 
 await batchHost.inspectSmartZclBatch(batchDevices);
+batchHost._smartBatch.selected=new Set(batchHost._smartBatch.rows.filter(r=>!r.error).map(r=>r.key));
 batchHost._smartBatch.mode='Toggle';
 batchContext.replyStatus='unconfirmed';
 batchContext.writes=[];
