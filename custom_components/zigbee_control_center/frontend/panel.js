@@ -706,6 +706,7 @@ class ZCCPanel extends LitElement {
      const preventive={schema:'zcc-smart-zcl-configuration',version:1,created:new Date().toISOString(),entries:[{...e,value:current.current,source:'zha_attribute_read',read_at:new Date().toISOString()}],skipped:[]};
      const safeId=String(e.device).replace(/[^a-zA-Z0-9_-]/g,'_');
      downloadReport(preventive,'zigbee-pre-restore-'+safeId+'-ep'+e.endpoint+'.json');
+     if(!await confirmPrompt(this,this.tr('Il download del backup preventivo è stato avviato. Verifica che il file JSON sia stato scaricato; solo dopo potrà iniziare la scrittura radio. Procedere?','The preventive backup download has been started. Verify that the JSON file was downloaded; only then will the radio write begin. Continue?')))return;
      const reply=await this._hass.callWS({type:'zigbee_control_center/configuration_attribute',ieee:e.device,endpoint_id:e.endpoint,cluster_id:e.cluster,cluster_type:e.cluster_type,attribute_id:e.attribute,value:e.value,expected_before:current.current,smart_switch:true,confirm:true});
      if(reply?.status!=='radio_verified'||reply.after!==e.value)throw new Error(this.tr('Scrittura non confermata dalla rilettura radio del backend','Write was not confirmed by the backend radio readback'));
      const raw=await readClusterAttribute(this._hass,e.device,e.endpoint,e.cluster,e.cluster_type,e.attribute);
