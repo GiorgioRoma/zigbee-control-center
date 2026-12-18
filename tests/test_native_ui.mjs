@@ -35,3 +35,42 @@ assert.match(panel,/Reporting personalizzato non disponibile/);
 assert.doesNotMatch(panel,/Attributi<\/button>/);
 console.log('PASS: ZCL clusters use explicit expandable details and separated reporting controls');
 
+
+
+ // Smart configuration regression: execute actual class methods with a minimal host.
+ const startSmart=panel.indexOf(' smartConfigurationLabel(item) {');
+ const endSmart=panel.indexOf(' async applyConfigurationBatch',startSmart);
+ assert.ok(startSmart>=0&&endSmart>startSmart);
+ const smartContext=vm.createContext({
+   html:(strings,...values)=>({strings,values}),nothing:null,
+   fetchDeviceClusters:async()=>[
+     {id:0xE001,type:'in',endpoint_id:1},
+     {id:0xE001,type:'in',endpoint_id:2},
+     {id:0xE001,type:'out',endpoint_id:3},
+     {id:6,type:'in',endpoint_id:1}
+   ],
+   fetchClusterAttributes:async(_hass,_id,endpoint)=>endpoint===1?
+     [{id:0xD030,name:'external_switch_type'}]:[{id:0xD030,name:'unrelated'}]
+ });
+ vm.runInContext('this.SmartHost=class { tr(it,en){return en;} requestUpdate(){} '+panel.slice(startSmart,endSmart)+' };',smartContext);
+ const smart=new smartContext.SmartHost();
+ smart.admin=true;smart._configBusy=false;
+ const known={id:'select.test',state:{state:'off',attributes:{options:['off','on']}},registry:{translation_key:'power_on_behavior'}};
+ const unknown={id:'select.other',state:{state:'off',attributes:{options:['off','on']}},registry:{translation_key:'unknown_key'}};
+ const spoof={...unknown,registry:{translation_key:'constructor'}};
+ assert.equal(smart.smartConfigurationLabel(known),'Power-on behavior');
+ assert.equal(smart.smartConfigurationLabel(unknown),null);
+ assert.equal(smart.smartConfigurationLabel(spoof),null);
+ const device={id:'test',manufacturer:'_TZ3000_m8f3z8ju',model:'TS000F',status:'online'};
+ smart.configurationEntities=()=>[known,unknown];
+ const shown=[];
+ smart.configurationRow=(_d,item)=>{shown.push(item.id);return item.id;};
+ smart.smartConfigurationView(device);assert.deepEqual(shown,['select.test']);
+ shown.length=0;smart.configurationView(device);assert.deepEqual(shown,['select.other']);
+ await smart.detectSmartZcl(device);
+ assert.equal(smart._smartZcl.loading,false);
+ assert.equal(JSON.stringify(smart._smartZcl.rows),JSON.stringify([{endpoint:1}]));
+ const oldDetection=smart._smartZcl;
+ await smart.detectSmartZcl({...device,model:'TS011F'});
+ assert.equal(smart._smartZcl,oldDetection);
+ console.log('PASS: smart translation-key allowlist, native deduplication, Tuya exact metadata filtering');
