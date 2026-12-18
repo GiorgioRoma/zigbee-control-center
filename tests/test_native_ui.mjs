@@ -43,6 +43,7 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  assert.ok(startSmart>=0&&endSmart>startSmart);
  const smartContext=vm.createContext({
    html:(strings,...values)=>({strings,values}),nothing:null,
+   readClusterAttribute:async(...args)=>{smartContext.lastRead=args.slice(1);return smartContext.radioValue;},
    fetchDeviceClusters:async()=>[
      {id:0xE001,type:'in',endpoint_id:1},
      {id:0xE001,type:'in',endpoint_id:2},
@@ -74,3 +75,20 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  await smart.detectSmartZcl({...device,model:'TS011F'});
  assert.equal(smart._smartZcl,oldDetection);
  console.log('PASS: smart translation-key allowlist, native deduplication, Tuya exact metadata filtering');
+
+ smartContext.radioValue='ExternalSwitchType.Toggle';
+ await smart.readSmartZcl(device,1);
+ assert.equal(smart._smartZcl.rows[0].value,'Toggle');
+ assert.equal(JSON.stringify(smartContext.lastRead),JSON.stringify(['test',1,0xE001,'in',0xD030]));
+ smartContext.radioValue='None';
+ await smart.readSmartZcl(device,1);
+ assert.equal(smart._smartZcl.rows[0].value,null);
+ assert.ok(smart._smartZcl.rows[0].error);
+ smartContext.radioValue=2;
+ await smart.readSmartZcl(device,1);
+ assert.equal(smart._smartZcl.rows[0].value,'Momentary');
+ await smart.readSmartZcl(device,2);
+ assert.equal(smartContext.lastRead[1],1);
+ await smart.readSmartZcl({...device,status:'offline'},1);
+ assert.equal(smart._smartZcl.rows[0].value,'Momentary');
+ console.log('PASS: explicit Tuya reads, enum normalization and endpoint guard');
