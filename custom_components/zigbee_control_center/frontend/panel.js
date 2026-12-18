@@ -477,19 +477,43 @@ class ZCCPanel extends LitElement {
    const pair=typeof key==='string'&&Object.hasOwn(labels,key)?labels[key]:null;
    return pair?this.tr(...pair):null;
  }
+ configurationRow(d,item,label) {
+   const {id,state,registry}=item, domain=id.split('.')[0],a=state?.attributes||{};
+   const options=domain==='select'?(Array.isArray(a.options)?a.options:[]):['off','on'];
+   const valid=domain==='number'?Number.isFinite(Number(a.min))&&Number.isFinite(Number(a.max))&&Number(a.step)>0:options.includes(state?.state);
+   const disabled=!this.admin||this._configBusy||d.status==='offline'||!state||['unknown','unavailable'].includes(state.state)||Boolean(registry?.disabled_by)||!valid;
+   return html`<div class="z-setting"><div><strong>${label||a.friendly_name||id}</strong><p>${state?.state??'—'} ${a.unit_of_measurement||''}</p></div><div class="z-actions">${domain==='number'?html`<input aria-label=${id} type="number" min=${a.min} max=${a.max} step=${a.step} .value=${state?.state||''} ?disabled=${disabled}>`:html`<select aria-label=${id} .value=${state?.state||''} ?disabled=${disabled}>${options.map(v=>html`<option value=${v}>${v}</option>`)}</select>`}<button ?disabled=${disabled} @click=${ev=>this.applyConfiguration(d,id,ev.currentTarget.parentElement.querySelector('input,select').value)}>${this.tr('Applica','Apply')}</button></div></div>`;
+ }
+ async detectSmartZcl(d) {
+   if(!this.admin||this._configBusy||d.manufacturer!=='_TZ3000_m8f3z8ju'||d.model!=='TS000F')return;
+   const token={id:d.id,loading:true,rows:[]};this._smartZcl=token;this.requestUpdate();
+   try{
+     const clusters=await fetchDeviceClusters(this._hass,d.id);
+     const rows=[];
+     for(const c of clusters.filter(c=>c.id===0xE001&&c.type==='in')){
+       const attrs=await fetchClusterAttributes(this._hass,d.id,c.endpoint_id,c.id,c.type);
+       if(attrs.some(a=>a.id===0xD030&&a.name==='external_switch_type'))rows.push({endpoint:c.endpoint_id});
+     }
+     if(this._smartZcl===token)this._smartZcl={id:d.id,rows,loading:false};
+   }catch(e){if(this._smartZcl===token)this._smartZcl={id:d.id,rows:[],loading:false,error:String(e.message||e)};}
+   finally{this.requestUpdate();}
+ }
  smartConfigurationView(d) {
    const items=this.configurationEntities(d).filter(item=>this.smartConfigurationLabel(item));
-   const candidate=d.manufacturer==='_TZ3000_m8f3z8ju'&&d.model==='TS000F';
+   const candidate=d.manufacturer==='_TZ3000_m8f3z8ju'&&d.model==='TS000F'&&!items.some(item=>item.registry?.translation_key==='external_switch_type');
+   const z=this._smartZcl?.id===d.id?this._smartZcl:null;
    return html`<cc-ha-card class="cc-card"><h2>${this.tr('Configurazione intelligente','Smart configuration')}</h2>
-   <p class="cc-caption">${this.tr('Parametri riconosciuti dalle entità native. Usa la configurazione sottostante per modificarli.','Recognized native settings. Use the configuration below to edit them.')}</p>
-   ${items.map(item=>html`<div class="z-setting"><div><strong>${this.smartConfigurationLabel(item)}</strong><small> · ${item.id}</small></div><span>${item.state?.state??'—'}</span></div>`)}
-   ${candidate?html`<div class="z-setting"><div><strong>${this.tr('Tipo interruttore esterno','External switch type')}</strong><p>0xE001 / 0xD030</p><small>${this.tr('Candidato ZCL: verificare endpoint e valore nell’editor avanzato. Scrittura intelligente non abilitata.','ZCL candidate: check endpoint and value in the advanced editor. Smart writing is not enabled.')}</small></div></div>`:nothing}
+   <p class="cc-caption">${this.tr('Parametri riconosciuti dalle entità native. Le modifiche utilizzano la verifica e lo storico esistenti.','Recognized native settings. Changes use existing verification and history.')}</p>
+   ${items.map(item=>this.configurationRow(d,item,this.smartConfigurationLabel(item)))}
+   ${candidate?html`<div class="z-setting"><div><strong>${this.tr('Tipo interruttore esterno','External switch type')}</strong><p>0xE001 / 0xD030</p><small>${this.tr('Candidato ZCL: scrittura intelligente non abilitata.','ZCL candidate: smart writing is not enabled.')}</small></div><button ?disabled=${!this.admin||this._configBusy||Boolean(z?.loading)} @click=${()=>this.detectSmartZcl(d)}>${this.tr('Verifica metadati','Check metadata')}</button></div>
+   ${z?.error?html`<p class="bad">${z.error}</p>`:nothing}
+   ${z&&!z.loading&&!z.error?html`<p>${this.tr('Endpoint rilevati','Detected endpoints')}: ${z.rows.map(r=>r.endpoint).join(', ')||'—'}</p>`:nothing}`:nothing}
    ${!items.length&&!candidate?html`<p>${this.tr('Nessun parametro riconosciuto; consulta la configurazione nativa.','No recognized settings; check native configuration.')}</p>`:nothing}
    </cc-ha-card>`;
  }
  configurationView(d) {
-   const items=this.configurationEntities(d);
-   return html`<cc-ha-card class="cc-card"><h2>Configurazione · ${d.name}</h2><p class="cc-caption">Parametri esposti da ZHA come entità di configurazione. I dispositivi a batteria potrebbero richiedere un risveglio. Per attributi e reporting ZCL usa la sezione dedicata sottostante.</p>${items.length?items.map(({id,state})=>{const domain=id.split('.')[0],a=state?.attributes||{},disabled=!this.admin||this._configBusy||d.status==='offline'||!state||['unknown','unavailable'].includes(state.state);return html`<div class="z-setting"><span>${a.friendly_name||id} · ${state?.state??'—'} ${a.unit_of_measurement||''}</span><div class="z-actions">${domain==='number'?html`<input aria-label=${id} type="number" min=${a.min} max=${a.max} step=${a.step} .value=${state?.state||''} ?disabled=${disabled}>`:html`<select aria-label=${id} .value=${state?.state||''} ?disabled=${disabled}>${(domain==='select'?a.options||[]:['off','on']).map(v=>html`<option value=${v}>${v}</option>`)}</select>`}<button ?disabled=${disabled} @click=${ev=>this.applyConfiguration(d,id,ev.currentTarget.parentElement.querySelector('input,select').value)}>Applica</button></div></div>`; }):html`<p>Nessuna entità di configurazione compatibile rilevata.</p>`}</cc-ha-card>`;
+   const items=this.configurationEntities(d).filter(item=>!this.smartConfigurationLabel(item));
+   return html`<cc-ha-card class="cc-card"><h2>${this.tr('Altri parametri nativi','Other native settings')} · ${d.name}</h2><p class="cc-caption">${this.tr('Parametri ZHA non classificati dal catalogo intelligente.','ZHA settings not classified by the smart catalog.')}</p>${items.length?items.map(item=>this.configurationRow(d,item)):html`<p>${this.tr('Nessun altro parametro nativo.','No other native settings.')}</p>`}</cc-ha-card>`;
  }
  async applyConfigurationBatch(rows,raw){
    if(!this.admin||this._configBusy||!rows.length||String(raw).trim()==='')return;
