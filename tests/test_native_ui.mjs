@@ -221,3 +221,77 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  assert.equal(smart._configBusy,false);
  console.log('PASS: smart ZCL restore blocks stale radio state, downloads pre-write backup, and verifies post-write radio value');
 
+
+
+// ZCL batch regression: exact device/cluster/attribute allowlist, preventive backup,
+// stale-state refusal, serialized per-endpoint writes and mandatory radio readback.
+const batchContext=vm.createContext({
+  confirmPrompt:async()=>true,
+  downloadReport:(value,name)=>{batchContext.backup=value;batchContext.backupName=name;},
+  fetchDeviceClusters:async()=>[
+    {id:0xE001,type:'in',endpoint_id:1},
+    {id:0xE001,type:'in',endpoint_id:2},
+    {id:0xE001,type:'out',endpoint_id:3},
+    {id:6,type:'in',endpoint_id:4}
+  ],
+  fetchClusterAttributes:async(_hass,_ieee,endpoint)=>endpoint<3?
+    [{id:0xD030,name:'external_switch_type'}]:[{id:0xD030,name:'other'}],
+  radio:new Map(),
+  readClusterAttribute:async(_hass,ieee,endpoint)=>batchContext.radio.get(ieee+'|'+endpoint),
+});
+vm.runInContext('this.BatchHost=class { tr(it,en){return it;} requestUpdate(){} '+p.slice(start,end)+' };',batchContext);
+const batchHost=new batchContext.BatchHost();
+batchHost.admin=true;batchHost._configBusy=false;batchHost._hass={callWS:async payload=>{
+  batchContext.writes=(batchContext.writes||[]).concat([payload]);
+  if(batchContext.replyStatus==='unconfirmed')return {status:'unconfirmed',after:payload.expected_before};
+  batchContext.radio.set(payload.ieee+'|'+payload.endpoint_id,payload.value);
+  return {status:'radio_verified',after:payload.value};
+}};
+const batchDevices=[
+  {id:'00:11:22:33:44:55:66:77',name:'TS000F uno',manufacturer:'_TZ3000_m8f3z8ju',model:'TS000F',status:'online'},
+  {id:'00:11:22:33:44:55:66:88',name:'TS000F due',manufacturer:'_TZ3000_m8f3z8ju',model:'TS000F',status:'online'},
+  {id:'00:11:22:33:44:55:66:99',name:'Altro modello',manufacturer:'_TZ3000_m8f3z8ju',model:'TS011F',status:'online'}
+];
+batchContext.radio.set(batchDevices[0].id+'|1',0);
+batchContext.radio.set(batchDevices[0].id+'|2',1);
+batchContext.radio.set(batchDevices[1].id+'|1',0);
+await batchHost.inspectSmartZclBatch(batchDevices);
+assert.equal(batchHost._smartBatch.rows.length,3);
+assert.equal(batchHost._smartBatch.rows.filter(r=>!r.error).length,3);
+assert.equal(batchHost._smartBatch.selected.size,3);
+assert.equal(batchHost._smartBatch.rows.some(r=>r.model==='TS011F'),false);
+batchHost._smartBatch.mode='Momentary';
+batchContext.radio.set(batchDevices[0].id+'|2',0); // stale after preview: abort before backup and before any write
+batchContext.writes=[];
+batchContext.backup=undefined;
+await batchHost.applySmartZclBatch();
+assert.equal(batchContext.writes.length,0);
+assert.equal(batchContext.backup,undefined);
+assert.match(batchHost.notice,/Anteprima non più valida/);
+console.log('PASS: ZCL batch refuses stale preview before creating backup or writing');
+
+batchContext.radio.set(batchDevices[0].id+'|2',1);
+await batchHost.inspectSmartZclBatch(batchDevices);
+batchHost._smartBatch.mode='Momentary';
+batchContext.writes=[];
+batchContext.backup=undefined;
+await batchHost.applySmartZclBatch();
+assert.equal(batchContext.backup.schema,'zcc-smart-zcl-configuration');
+assert.equal(batchContext.backup.entries.length,3);
+assert.match(batchContext.backupName,/pre-batch-backup/);
+assert.equal(batchContext.writes.length,3);
+assert.ok(batchContext.writes.every(w=>w.smart_switch===true&&w.expected_before!==undefined&&w.confirm===true));
+assert.ok(batchHost._smartBatch.outcomes.every(r=>r.status==='radio_verified'));
+assert.ok(batchHost._smartBatch.rows.filter(r=>batchHost._smartBatch.selected.has(r.key)).every(r=>r.value==='Momentary'));
+console.log('PASS: ZCL batch creates preventive backup and verifies every endpoint individually');
+
+await batchHost.inspectSmartZclBatch(batchDevices);
+batchHost._smartBatch.mode='Toggle';
+batchContext.replyStatus='unconfirmed';
+batchContext.writes=[];
+await batchHost.applySmartZclBatch();
+assert.equal(batchContext.writes.length,1);
+assert.equal(batchHost._smartBatch.outcomes[0].status,'failed');
+assert.equal(batchHost._smartBatch.outcomes.length,1);
+batchContext.replyStatus=null;
+console.log('PASS: ZCL batch stops at first unconfirmed write and does not continue');
