@@ -457,6 +457,36 @@ class ZCCPanel extends LitElement {
    </cc-ha-card>`;
  }
 
+ // Recognize exact native translation keys; do not infer capabilities from names.
+ smartConfigurationLabel(item) {
+   const key=item.registry?.translation_key;
+   const labels={
+     power_on_behavior:['Stato dopo blackout','Power-on behavior'],
+     startup_behavior:['Stato dopo blackout','Power-on behavior'],
+     start_up_on_off:['Stato dopo blackout','Power-on behavior'],
+     external_switch_type:['Tipo interruttore esterno','External switch type'],
+     external_trigger_mode:['Modalità comando esterno','External trigger mode'],
+     detach_relay:['Separazione comando e relè','Detach relay'],
+     child_lock:['Blocco comandi fisici','Child lock'],
+     backlight_mode:['Retroilluminazione','Backlight mode'],
+     backlight:['Retroilluminazione','Backlight'],
+     turbo_mode:['Modalità Turbo','Turbo mode'],
+     network_led:['LED di rete','Network LED'],
+     indicator_mode:['Modalità indicatore','Indicator mode']
+   };
+   const pair=typeof key==='string'&&Object.hasOwn(labels,key)?labels[key]:null;
+   return pair?this.tr(...pair):null;
+ }
+ smartConfigurationView(d) {
+   const items=this.configurationEntities(d).filter(item=>this.smartConfigurationLabel(item));
+   const candidate=d.manufacturer==='_TZ3000_m8f3z8ju'&&d.model==='TS000F';
+   return html`<cc-ha-card class="cc-card"><h2>${this.tr('Configurazione intelligente','Smart configuration')}</h2>
+   <p class="cc-caption">${this.tr('Parametri riconosciuti dalle entità native. Usa la configurazione sottostante per modificarli.','Recognized native settings. Use the configuration below to edit them.')}</p>
+   ${items.map(item=>html`<div class="z-setting"><div><strong>${this.smartConfigurationLabel(item)}</strong><small> · ${item.id}</small></div><span>${item.state?.state??'—'}</span></div>`)}
+   ${candidate?html`<div class="z-setting"><div><strong>${this.tr('Tipo interruttore esterno','External switch type')}</strong><p>0xE001 / 0xD030</p><small>${this.tr('Candidato ZCL: verificare endpoint e valore nell’editor avanzato. Scrittura intelligente non abilitata.','ZCL candidate: check endpoint and value in the advanced editor. Smart writing is not enabled.')}</small></div></div>`:nothing}
+   ${!items.length&&!candidate?html`<p>${this.tr('Nessun parametro riconosciuto; consulta la configurazione nativa.','No recognized settings; check native configuration.')}</p>`:nothing}
+   </cc-ha-card>`;
+ }
  configurationView(d) {
    const items=this.configurationEntities(d);
    return html`<cc-ha-card class="cc-card"><h2>Configurazione · ${d.name}</h2><p class="cc-caption">Parametri esposti da ZHA come entità di configurazione. I dispositivi a batteria potrebbero richiedere un risveglio. Per attributi e reporting ZCL usa la sezione dedicata sottostante.</p>${items.length?items.map(({id,state})=>{const domain=id.split('.')[0],a=state?.attributes||{},disabled=!this.admin||this._configBusy||d.status==='offline'||!state||['unknown','unavailable'].includes(state.state);return html`<div class="z-setting"><span>${a.friendly_name||id} · ${state?.state??'—'} ${a.unit_of_measurement||''}</span><div class="z-actions">${domain==='number'?html`<input aria-label=${id} type="number" min=${a.min} max=${a.max} step=${a.step} .value=${state?.state||''} ?disabled=${disabled}>`:html`<select aria-label=${id} .value=${state?.state||''} ?disabled=${disabled}>${(domain==='select'?a.options||[]:['off','on']).map(v=>html`<option value=${v}>${v}</option>`)}</select>`}<button ?disabled=${disabled} @click=${ev=>this.applyConfiguration(d,id,ev.currentTarget.parentElement.querySelector('input,select').value)}>Applica</button></div></div>`; }):html`<p>Nessuna entità di configurazione compatibile rilevata.</p>`}</cc-ha-card>`;
@@ -495,7 +525,7 @@ class ZCCPanel extends LitElement {
   detail(d, data) {
     const tabs = [['general', this.tr('Generale','General')], ['mesh', this.tr('Rete mesh','Mesh network')], ['battery', this.tr('Batteria','Battery')], ['routing', 'Routing'], ['configuration', 'Configurazione'], ['diagnostics', this.tr('Diagnostica','Diagnostics')]];
     let body = '';
-    if (this.detailTab === 'configuration') body = html`${this.configurationView(d)}${this.zclView(d)}`;
+    if (this.detailTab === 'configuration') body = html`${this.smartConfigurationView(d)}${this.configurationView(d)}${this.zclView(d)}`;
     if (this.detailTab === 'general') body = html`
       <div class="z-groups">
         ${group(this.tr('Dispositivo','Device'), [[this.tr('Produttore','Manufacturer'), d.manufacturer], ['Modello', d.model], ['IEEE', d.id], ['NWK', d.nwk], [this.tr('Tipo','Type'), roleLabel(d.role)], ['Alimentazione', technicalLabel(d.powerSource,this._hass?.language)], ['Area', d.area]])}
