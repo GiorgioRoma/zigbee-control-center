@@ -20,7 +20,7 @@ from .anomaly_monitor import AnomalyMonitor
 from datetime import timedelta
 from homeassistant.helpers.event import async_track_time_interval
 from .history_store import ZigbeeHistoryStore
-from .native_reporting_adapter import (configure_reporting, read_reporting, resolve_attribute, read_integer_attribute, validate_integer_write, write_integer_attribute)
+from .native_reporting_adapter import (configure_reporting, read_reporting, resolve_attribute, read_integer_attribute, validate_integer_write, write_integer_attribute, validate_smart_switch)
 
 DOMAIN = "zigbee_control_center"
 PANEL_PATH = "zigbee-control-center-native"
@@ -331,6 +331,8 @@ async def websocket_configuration_entity(hass, connection, msg):
     probatio.Required("value"): int,
     probatio.Required("confirm"): bool,
     probatio.Optional("restore_id"): str,
+    probatio.Optional("smart_switch"): bool,
+    probatio.Optional("expected_before"): int,
 })
 @websocket_api.async_response
 async def websocket_configuration_attribute(hass, connection, msg):
@@ -348,6 +350,15 @@ async def websocket_configuration_attribute(hass, connection, msg):
             validate_integer_write(definition, value)
             before = await read_integer_attribute(cluster, definition)
             validate_integer_write(definition, before)
+            if msg.get("smart_switch"):
+                if address["cluster_type"] != "in" or "expected_before" not in msg:
+                    raise ValueError("Smart switch requires a server cluster and previous value")
+                validate_smart_switch(cluster, definition, value)
+                validate_smart_switch(cluster, definition, before)
+                if type(msg["expected_before"]) is not int or msg["expected_before"] != before:
+                    raise ValueError("Smart switch value changed: read again before writing")
+            elif "expected_before" in msg:
+                raise ValueError("Unexpected smart switch precondition")
             restore_id = msg.get("restore_id")
             if restore_id:
                 source = next((r for r in await journal.list() if r["id"] == restore_id), None)
