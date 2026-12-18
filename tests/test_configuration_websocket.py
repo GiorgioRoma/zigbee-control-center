@@ -115,5 +115,39 @@ class HandlerTests(unittest.IsolatedAsyncioTestCase):
         self.write.assert_not_awaited()
 
 
+    async def test_unexpected_precondition_is_rejected_for_generic_attribute_write(self):
+        msg = dict(self.msg, smart_switch=False)
+        await self.invoke(msg)
+        self.assertIsNotNone(self.connection.error)
+        self.write.assert_not_awaited()
+
+    async def test_configuration_write_lock_serializes_radio_operations(self):
+        entered = asyncio.Event()
+        release = asyncio.Event()
+        calls = 0
+
+        async def gated_read(cluster, definition):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                entered.set()
+                await release.wait()
+            return 1
+
+        self.read.side_effect = gated_read
+        second_connection = Connection()
+        first = asyncio.create_task(self.handler(self.hass, self.connection, dict(self.msg)))
+        await asyncio.wait_for(entered.wait(), timeout=1)
+        second = asyncio.create_task(self.handler(self.hass, second_connection, dict(self.msg, id=10)))
+        await asyncio.sleep(0)
+        self.assertEqual(self.resolve.call_count, 1)
+        release.set()
+        await asyncio.gather(first, second)
+        self.assertEqual(self.resolve.call_count, 2)
+        self.assertEqual(self.write.await_count, 2)
+        self.assertEqual(self.connection.result[1]["status"], "radio_verified")
+        self.assertEqual(second_connection.result[1]["status"], "radio_verified")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
