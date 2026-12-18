@@ -225,6 +225,9 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
 
 // ZCL batch regression: exact device/cluster/attribute allowlist, preventive backup,
 // stale-state refusal, serialized per-endpoint writes and mandatory radio readback.
+const startBatch=panel.indexOf(' async inspectSmartZclBatch(devices) {');
+const endBatch=panel.indexOf(' smartConfigurationView(d) {',startBatch);
+assert.ok(startBatch>=0&&endBatch>startBatch);
 const batchContext=vm.createContext({
   confirmPrompt:async()=>true,
   downloadReport:(value,name)=>{batchContext.backup=value;batchContext.backupName=name;},
@@ -239,7 +242,7 @@ const batchContext=vm.createContext({
   radio:new Map(),
   readClusterAttribute:async(_hass,ieee,endpoint)=>batchContext.radio.get(ieee+'|'+endpoint),
 });
-vm.runInContext('this.BatchHost=class { tr(it,en){return it;} requestUpdate(){} '+p.slice(start,end)+' };',batchContext);
+vm.runInContext('this.BatchHost=class { tr(it,en){return it;} requestUpdate(){} '+panel.slice(startBatch,endBatch)+' };',batchContext);
 const batchHost=new batchContext.BatchHost();
 batchHost.admin=true;batchHost._configBusy=false;batchHost._hass={callWS:async payload=>{
   batchContext.writes=(batchContext.writes||[]).concat([payload]);
