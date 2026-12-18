@@ -231,12 +231,12 @@ assert.ok(startBatch>=0&&endBatch>startBatch);
 const batchContext=vm.createContext({
   confirmPrompt:async()=>true,
   downloadReport:(value,name)=>{batchContext.backup=value;batchContext.backupName=name;},
-  fetchDeviceClusters:async()=>[
+  fetchDeviceClusters:async(_hass,ieee)=>ieee==='00:11:22:33:44:55:66:77' ? [
     {id:0xE001,type:'in',endpoint_id:1},
     {id:0xE001,type:'in',endpoint_id:2},
     {id:0xE001,type:'out',endpoint_id:3},
     {id:6,type:'in',endpoint_id:4}
-  ],
+  ] : [{id:0xE001,type:'in',endpoint_id:1}],
   fetchClusterAttributes:async(_hass,_ieee,endpoint)=>endpoint<3?
     [{id:0xD030,name:'external_switch_type'}]:[{id:0xD030,name:'other'}],
   radio:new Map(),
