@@ -610,8 +610,30 @@ class ZCCPanel extends LitElement {
      downloadReport(this.configurationBackup(devices),'zigbee-configuration-backup.json');
    }finally{this._configBusy=false;this.requestUpdate();}
  }
+ configurationRestorePreview(backup,devices) {
+   if(!backup||backup.schema!=='zcc-native-configuration'||backup.version!==1||!Array.isArray(backup.entries)||backup.entries.length>10000)throw new Error(this.tr('Formato backup non supportato','Unsupported backup format'));
+   const known=new Map(devices.map(d=>[d.id,d])),seen=new Set(),rows=[];
+   for(const e of backup.entries){
+     if(!e||typeof e.device!=='string'||typeof e.entity_id!=='string'||typeof e.signature!=='string'||typeof e.value!=='string'||e.source!=='ha_state')throw new Error(this.tr('Voce backup non valida','Invalid backup entry'));
+     const key=JSON.stringify([e.device,e.entity_id]);if(seen.has(key))throw new Error(this.tr('Voci duplicate nel backup','Duplicate backup entries'));seen.add(key);
+     const d=known.get(e.device),item=d&&this.configurationEntities(d).find(x=>x.id===e.entity_id);
+     const valid=Boolean(d&&item&&d.manufacturer===e.manufacturer&&d.model===e.model&&this.batchConfigurationSignature(d,item)===e.signature&&this.batchConfigurationAvailable(d,item)&&this.batchConfigurationValue(item,e.value));
+     rows.push({entry:e,device:d?.name||e.device,current:item?.state?.state??null,valid,changed:valid&&String(item.state.state)!==e.value});
+   }
+   return rows;
+ }
+ async importConfigurationBackup(file,data) {
+   if(!this.admin||this._configBusy||!file)return;
+   this._configBusy=true;this._restoreRows=[];this._restoreBackup=null;this._restoreError='';this.requestUpdate();
+   try{
+     if(file.size>5*1024*1024)throw new Error(this.tr('File troppo grande (massimo 5 MB)','File too large (maximum 5 MB)'));
+     const backup=JSON.parse(await file.text());
+     this._restoreRows=this.configurationRestorePreview(backup,data.devices);this._restoreBackup=backup;
+   }catch(e){this._restoreError=String(e.message||e);}
+   finally{this._configBusy=false;this.requestUpdate();}
+ }
  configurationBackupView(data) {
-   return html`<cc-ha-card class="cc-card"><h2>${this.tr('Backup configurazioni','Configuration backup')}</h2><p class="cc-caption">${this.tr('Esporta i parametri nativi disponibili. Il file è privato; non condividerlo come report di supporto. Gli attributi ZCL e il reporting non sono inclusi.','Export available native settings. This is a private file; do not share it as a support report. ZCL attributes and reporting are not included.')}</p><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.exportConfigurationBackup(data.devices)}>${this.tr('Esporta backup JSON','Export JSON backup')}</cc-ha-action></cc-ha-card>`;
+   return html`<cc-ha-card class="cc-card"><h2>${this.tr('Backup configurazioni','Configuration backup')}</h2><p class="cc-caption">${this.tr('Esporta i parametri nativi disponibili. Il file è privato; non condividerlo come report di supporto. Gli attributi ZCL e il reporting non sono inclusi.','Export available native settings. This is a private file; do not share it as a support report. ZCL attributes and reporting are not included.')}</p><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.exportConfigurationBackup(data.devices)}>${this.tr('Esporta backup JSON','Export JSON backup')}</cc-ha-action><div class="z-actions"><label>${this.tr('Importa backup per anteprima','Import backup for preview')} <input type="file" accept=".json,application/json" ?disabled=${!this.admin||this._configBusy} @change=${ev=>{const file=ev.target.files?.[0];ev.target.value='';this.importConfigurationBackup(file,data);}}></label></div>${this._restoreError?html`<p class="bad">${this._restoreError}</p>`:nothing}${this._restoreBackup?html`<p>${this.tr('Parametri da ripristinare','Settings to restore')}: ${this._restoreRows.filter(r=>r.changed).length} · ${this.tr('Non compatibili','Incompatible')}: ${this._restoreRows.filter(r=>!r.valid).length}</p><p class="cc-caption">${this.tr('Anteprima: nessuna modifica applicata.','Preview: no changes applied.')}</p>${this._restoreRows.map(r=>html`<div class="z-setting"><div><strong>${r.device}</strong><p>${r.entry.entity_id}</p></div><span>${r.current??'—'} → ${r.entry.value} · ${r.valid?(r.changed?this.tr('Differente','Different'):this.tr('Invariato','Unchanged')):this.tr('Non compatibile','Incompatible')}</span></div>`) }`:nothing}</cc-ha-card>`;
  }
  configurationOverview(data) {
    const rows=data.devices.filter(d=>this.configurationEntities(d).length);
