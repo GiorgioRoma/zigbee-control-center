@@ -115,3 +115,19 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
  assert.ok(smart._smartZcl.rows[0].error);
  assert.equal(smart._configBusy,false);
  console.log('PASS: smart writes require confirmation, known endpoint and valid mode; readback failure invalidates state');
+
+ assert.equal(smart.smartConfigurationLabel({...known,registry:{translation_key:'power_on_state'}}),'Power-on behavior');
+ assert.equal(smart.batchConfigurationAvailable(device,known),true);
+ assert.equal(smart.batchConfigurationAvailable({...device,status:'offline'},known),false);
+ assert.equal(smart.batchConfigurationAvailable(device,{...known,registry:{...known.registry,disabled_by:'user'}}),false);
+ assert.equal(smart.batchConfigurationValue(known,'on'),true);
+ assert.equal(smart.batchConfigurationValue(known,'invalid'),false);
+ assert.equal(smart.batchConfigurationSignature(device,{...known,registry:{original_name:'Power'}}),null);
+ assert.notEqual(smart.batchConfigurationSignature(device,known),smart.batchConfigurationSignature({...device,model:'other'},known));
+ const numeric={id:'number.example',state:{state:'5',attributes:{min:1,max:9,step:2}},registry:{translation_key:'example'}};
+ assert.equal(smart.batchConfigurationAvailable(device,numeric),true);
+ assert.equal(smart.batchConfigurationValue(numeric,'5'),true);
+ assert.equal(smart.batchConfigurationValue(numeric,'4'),false);
+ assert.equal(smart.batchConfigurationValue(numeric,'11'),false);
+ assert.equal(smart.batchConfigurationValue(numeric,''),false);
+ console.log('PASS: batch availability, exact compatibility, enum and numeric constraints');
