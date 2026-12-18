@@ -558,7 +558,7 @@ class ZCCPanel extends LitElement {
          }
        }catch(e){skipped++;}
      }
-     this._smartBatch={loading:false,applying:false,rows,selected:new Set(rows.filter(r=>!r.error&&r.before>=0).map(r=>r.key)),mode:'Toggle',outcomes:[],skipped};
+     this._smartBatch={loading:false,applying:false,rows,selected:new Set(),mode:'Toggle',outcomes:[],skipped};
      this.notice=this.tr('Endpoint ZCL compatibili analizzati: ','Compatible ZCL endpoints inspected: ')+rows.length+' · '+this.tr('Non disponibili: ','Unavailable: ')+skipped;
    }catch(e){
      this._smartBatch={loading:false,applying:false,rows,selected:new Set(),mode:'Toggle',outcomes:[],skipped,error:String(e.message||e)};
@@ -568,10 +568,11 @@ class ZCCPanel extends LitElement {
  async applySmartZclBatch() {
    const batch=this._smartBatch,modes=['Toggle','State','Momentary'];
    if(!this.admin||this._configBusy||!batch||batch.loading||batch.applying||!modes.includes(batch.mode))return;
-   const targets=batch.rows.filter(r=>batch.selected?.has(r.key)&&!r.error&&Number.isInteger(r.before)&&r.before>=0&&r.before<=2);
-   if(!targets.length||new Set(targets.map(r=>r.key)).size!==targets.length||targets.some(r=>r.manufacturer!=='_TZ3000_m8f3z8ju'||r.model!=='TS000F'||r.before===modes.indexOf(batch.mode)))return;
+   const value=modes.indexOf(batch.mode);
+   const targets=batch.rows.filter(r=>batch.selected?.has(r.key)&&!r.error&&Number.isInteger(r.before)&&r.before>=0&&r.before<=2&&r.before!==value);
+   if(!targets.length||new Set(targets.map(r=>r.key)).size!==targets.length||targets.some(r=>r.manufacturer!=='_TZ3000_m8f3z8ju'||r.model!=='TS000F'))return;
    this._configBusy=true;batch.applying=true;batch.cancelRequested=false;batch.outcomes=[];this.requestUpdate();
-   const outcomes=[],value=modes.indexOf(batch.mode);
+   const outcomes=[];
    try{
      if(!await confirmPrompt(this,this.tr('Applicare ','Apply ')+batch.mode+this.tr(' a ',' to ')+targets.length+this.tr(' endpoint TS000F? Verrà creato un backup preventivo e ogni scrittura sarà verificata via radio.',' TS000F endpoints? A preventive backup will be created and every write verified over radio.')))return;
      const backupEntries=[];
