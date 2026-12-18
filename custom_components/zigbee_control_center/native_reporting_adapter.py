@@ -92,6 +92,21 @@ def resolve_attribute(hass, ieee, endpoint_id, cluster_id, cluster_type, attribu
 
 
 
+def validate_smart_switch(cluster, definition, value):
+    """Validate a narrowly scoped Tuya capability against the live ZCL definition."""
+    device = cluster.endpoint.device
+    if (device.manufacturer, device.model) != ("_TZ3000_m8f3z8ju", "TS000F"):
+        raise ValueError("Unsupported smart switch model")
+    if cluster.cluster_id != 0xE001 or definition.id != 0xD030 or definition.name != "external_switch_type":
+        raise ValueError("Unexpected smart switch attribute")
+    expected = {"Toggle": 0, "State": 1, "Momentary": 2}
+    if any(int(getattr(definition.type, name, -1)) != code for name, code in expected.items()):
+        raise ValueError("Unexpected switch enum mapping")
+    if type(value) is not int or value not in expected.values():
+        raise ValueError("Invalid smart switch mode")
+    return validate_integer_write(definition, value)
+
+
 async def read_integer_attribute(cluster, definition):
     """Force an over-the-air read; never substitute a cached value."""
     values, failures = await cluster.read_attributes([definition], allow_cache=False, only_cache=False)
