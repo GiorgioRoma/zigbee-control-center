@@ -63,7 +63,7 @@ class ZCCPanel extends LitElement {
     this._zhaDevices = null; this._areas = {}; this._loading = false; this._loadError = '';
     this._inventoryUpdated = null; this._topologyUpdated = null; this._topologyScanning = false;
     this._history = []; this._historyMeta = {}; this._historyError = ''; this._historyLoading = false;
-    this._entityRegistry=new Map(); this._entityRegistryLoaded=false; this._entityRegistryLoading=null; this._configBusy=false; this._zcl=null; this._scanState = {}; this._scanPoll = null; this._refreshTimer = null; this._topologyTask = null; this._loadPromise = null; this._hass = null; this._panel = null;
+    this._entityRegistry=new Map(); this._entityRegistryLoaded=false; this._entityRegistryLoading=null; this._configBusy=false; this._zcl=null; this._smartBatch=null; this._scanState = {}; this._scanPoll = null; this._refreshTimer = null; this._topologyTask = null; this._loadPromise = null; this._hass = null; this._panel = null;
   }
 
   set panel(p) { this._panel = p; }
@@ -535,6 +535,77 @@ class ZCCPanel extends LitElement {
      this._configBusy=false;this.requestUpdate();
    }
  }
+ async inspectSmartZclBatch(devices) {
+   if(!this.admin||this._configBusy)return;
+   this._configBusy=true;
+   this._smartBatch={loading:true,applying:false,rows:[],selected:new Set(),mode:'Toggle',outcomes:[],skipped:0};
+   this.requestUpdate();
+   const rows=[];let skipped=0;const modes=['Toggle','State','Momentary'];
+   try{
+     for(const d of devices.filter(x=>x.manufacturer==='_TZ3000_m8f3z8ju'&&x.model==='TS000F')){
+       if(d.status!=='online'){skipped++;continue;}
+       try{
+         const clusters=await fetchDeviceClusters(this._hass,d.id);
+         for(const c of clusters.filter(x=>x.id===0xE001&&x.type==='in'&&Number.isInteger(x.endpoint_id)&&x.endpoint_id>=1&&x.endpoint_id<=240)){
+           try{
+             const attrs=await fetchClusterAttributes(this._hass,d.id,c.endpoint_id,c.id,c.type);
+             if(!attrs.some(a=>a.id===0xD030&&a.name==='external_switch_type'))continue;
+             const raw=await readClusterAttribute(this._hass,d.id,c.endpoint_id,0xE001,'in',0xD030);
+             const value=typeof raw==='number'&&Number.isInteger(raw)?modes[raw]:modes.find(m=>raw===m||raw==='ExternalSwitchType.'+m);
+             if(!value)throw new Error('Unrecognized radio value');
+             rows.push({key:d.id+'|'+c.endpoint_id,ieee:d.id,device:d.name,manufacturer:d.manufacturer,model:d.model,endpoint:c.endpoint_id,value,before:modes.indexOf(value),error:null});
+           }catch(e){rows.push({key:d.id+'|'+c.endpoint_id,ieee:d.id,device:d.name,manufacturer:d.manufacturer,model:d.model,endpoint:c.endpoint_id,value:null,before:null,error:String(e.message||e)});skipped++;}
+         }
+       }catch(e){skipped++;}
+     }
+     this._smartBatch={loading:false,applying:false,rows,selected:new Set(rows.filter(r=>!r.error&&r.before>=0).map(r=>r.key)),mode:'Toggle',outcomes:[],skipped};
+     this.notice=this.tr('Endpoint ZCL compatibili analizzati: ','Compatible ZCL endpoints inspected: ')+rows.length+' · '+this.tr('Non disponibili: ','Unavailable: ')+skipped;
+   }catch(e){
+     this._smartBatch={loading:false,applying:false,rows,selected:new Set(),mode:'Toggle',outcomes:[],skipped,error:String(e.message||e)};
+     this.notice=String(e.message||e);
+   }finally{this._configBusy=false;this.requestUpdate();}
+ }
+ async applySmartZclBatch() {
+   const batch=this._smartBatch,modes=['Toggle','State','Momentary'];
+   if(!this.admin||this._configBusy||!batch||batch.loading||batch.applying||!modes.includes(batch.mode))return;
+   const targets=batch.rows.filter(r=>batch.selected?.has(r.key)&&!r.error&&Number.isInteger(r.before)&&r.before>=0&&r.before<=2);
+   if(!targets.length||new Set(targets.map(r=>r.key)).size!==targets.length||targets.some(r=>r.manufacturer!=='_TZ3000_m8f3z8ju'||r.model!=='TS000F'||r.before===modes.indexOf(batch.mode)))return;
+   this._configBusy=true;batch.applying=true;batch.cancelRequested=false;batch.outcomes=[];this.requestUpdate();
+   const outcomes=[],value=modes.indexOf(batch.mode);
+   try{
+     if(!await confirmPrompt(this,this.tr('Applicare ','Apply ')+batch.mode+this.tr(' a ',' to ')+targets.length+this.tr(' endpoint TS000F? Verrà creato un backup preventivo e ogni scrittura sarà verificata via radio.',' TS000F endpoints? A preventive backup will be created and every write verified over radio.')))return;
+     const backupEntries=[];
+     for(const row of targets){
+       const raw=await readClusterAttribute(this._hass,row.ieee,row.endpoint,0xE001,'in',0xD030);
+       const live=typeof raw==='number'&&Number.isInteger(raw)?modes[raw]:modes.find(m=>raw===m||raw==='ExternalSwitchType.'+m);
+       if(!live||modes.indexOf(live)!==row.before)throw new Error(this.tr('Anteprima non più valida per ','Preview is stale for ')+row.device+' · EP '+row.endpoint+'. '+this.tr('Nessuna scrittura eseguita.','No writes were made.'));
+       backupEntries.push({device:row.ieee,manufacturer:row.manufacturer,model:row.model,endpoint:row.endpoint,cluster:0xE001,cluster_type:'in',attribute:0xD030,value:row.before,source:'zha_attribute_read',read_at:new Date().toISOString()});
+     }
+     downloadReport({schema:'zcc-smart-zcl-configuration',version:1,created:new Date().toISOString(),entries:backupEntries,skipped:[]},'zigbee-smart-zcl-pre-batch-backup.json');
+     if(!await confirmPrompt(this,this.tr('Il download del backup è stato avviato. Verifica di aver salvato il file prima di autorizzare le scritture radio. Continuare?','The backup download has started. Verify that you saved the file before authorizing radio writes. Continue?')))return;
+     for(const row of targets){
+       if(batch.cancelRequested){outcomes.push({key:row.key,device:row.device,endpoint:row.endpoint,status:'cancelled_before_write'});break;}
+       try{
+         const raw=await readClusterAttribute(this._hass,row.ieee,row.endpoint,0xE001,'in',0xD030);
+         const live=typeof raw==='number'&&Number.isInteger(raw)?modes[raw]:modes.find(m=>raw===m||raw==='ExternalSwitchType.'+m);
+         if(!live||modes.indexOf(live)!==row.before)throw new Error(this.tr('Valore cambiato dopo il backup; batch interrotto.','Value changed after backup; batch stopped.'));
+         const reply=await this._hass.callWS({type:'zigbee_control_center/configuration_attribute',ieee:row.ieee,endpoint_id:row.endpoint,cluster_id:0xE001,cluster_type:'in',attribute_id:0xD030,value,expected_before:row.before,smart_switch:true,confirm:true});
+         if(reply?.status!=='radio_verified'||reply.after!==value)throw new Error(this.tr('Scrittura non verificata dal backend.','Backend did not verify the write.'));
+         const afterRaw=await readClusterAttribute(this._hass,row.ieee,row.endpoint,0xE001,'in',0xD030);
+         const after=typeof afterRaw==='number'&&Number.isInteger(afterRaw)?modes[afterRaw]:modes.find(m=>afterRaw===m||afterRaw==='ExternalSwitchType.'+m);
+         if(after!==batch.mode)throw new Error(this.tr('Rilettura radio finale non corrispondente.','Final radio readback does not match.'));
+         outcomes.push({key:row.key,device:row.device,endpoint:row.endpoint,status:'radio_verified',value:batch.mode});
+         row.value=batch.mode;row.before=value;
+       }catch(e){outcomes.push({key:row.key,device:row.device,endpoint:row.endpoint,status:'failed',error:String(e.message||e)});break;}
+     }
+     this.notice=this.tr('Batch ZCL terminato: ','ZCL batch finished: ')+outcomes.filter(x=>x.status==='radio_verified').length+'/'+targets.length+' '+this.tr('verificati.','verified.');
+   }catch(e){
+     outcomes.push({status:'aborted',error:String(e.message||e)});
+     this.notice=String(e.message||e);
+   }finally{
+     batch.applying=false;batch.outcomes=outcomes;this._configBusy=false;this.requestUpdate();
+   }
+ }
  smartConfigurationView(d) {
    const items=this.configurationEntities(d).filter(item=>this.smartConfigurationLabel(item));
    const candidate=d.manufacturer==='_TZ3000_m8f3z8ju'&&d.model==='TS000F'&&!items.some(item=>item.registry?.translation_key==='external_switch_type');
@@ -762,7 +833,18 @@ class ZCCPanel extends LitElement {
    const key=compatible.some(([k])=>k===this._batchKey)?this._batchKey:compatible[0]?.[0], matches=compatible.find(([k])=>k===key)?.[1]||[];
    const selected=matches.filter(({d,item})=>this._batchSelected?.has(item.id)&&this.batchConfigurationAvailable(d,item));
    const item=matches[0]?.item,domain=item?.id.split('.')[0],attrs=item?.state.attributes||{};
+   const zclBatch=this._smartBatch;
+   const zclSelected=zclBatch?.rows?.filter(r=>zclBatch.selected?.has(r.key)&&!r.error)||[];
+   const zclChanged=zclSelected.filter(r=>r.value!==zclBatch?.mode);
    return html`<cc-ha-card class="cc-card"><h2>Configurazioni dispositivi</h2><p class="cc-caption">Dispositivi con parametri esposti da ZHA: ${rows.length}</p>${rows.map(d=>html`<div class="z-setting"><span>${d.name} · ${this.configurationEntities(d).length} parametri</span><button @click=${()=>{this.go(d.id);this.detailTab='configuration';}}>Configura</button></div>`)}</cc-ha-card>
+   <cc-ha-card class="cc-card"><h2>Configurazione multipla ZCL</h2><p class="cc-caption">Solo Tuya TS000F identificati esattamente (_TZ3000_m8f3z8ju), cluster server 0xE001, attributo 0xD030. Lettura radio, backup preventivo e verifica per endpoint.</p>
+   <div class="z-actions"><button ?disabled=${!this.admin||this._configBusy} @click=${()=>this.inspectSmartZclBatch(data.devices)}>${this.tr('Analizza TS000F','Inspect TS000F')}</button>${zclBatch?.applying?html`<button @click=${()=>{zclBatch.cancelRequested=true;this.requestUpdate();}}>${this.tr('Interrompi dopo endpoint corrente','Stop after current endpoint')}</button>`:nothing}</div>
+   ${zclBatch?.loading?html`<p>${this.tr('Lettura metadati e valori radio…','Reading metadata and radio values…')}</p>`:nothing}
+   ${zclBatch&&!zclBatch.loading?html`${zclBatch.rows.map(r=>html`<div class="z-setting"><label><input type="checkbox" ?checked=${zclBatch.selected.has(r.key)} ?disabled=${this._configBusy||Boolean(r.error)} @change=${ev=>{const next=new Set(zclBatch.selected);ev.target.checked?next.add(r.key):next.delete(r.key);zclBatch.selected=next;this.requestUpdate();}}> ${r.device} · EP ${r.endpoint}</label><span>${r.error?html`<small class="bad">${r.error}</small>`:r.value}</span></div>`)}
+   <div class="z-actions"><select aria-label="Tipo interruttore ZCL" .value=${zclBatch.mode} ?disabled=${this._configBusy} @change=${ev=>{zclBatch.mode=ev.target.value;this.requestUpdate();}}>${['Toggle','State','Momentary'].map(m=>html`<option value=${m}>${m}</option>`)}</select><button ?disabled=${!this.admin||this._configBusy||!zclChanged.length} @click=${()=>this.applySmartZclBatch()}>${this.tr('Applica a','Apply to')} ${zclChanged.length}</button></div>
+   ${zclBatch.skipped?html`<p class="cc-caption">${this.tr('Dispositivi/endpoint non disponibili o non leggibili: ','Unavailable or unreadable devices/endpoints: ')}${zclBatch.skipped}</p>`:nothing}
+   ${zclBatch.outcomes?.map(r=>html`<div class="z-setting"><span>${r.device||''} · EP ${r.endpoint??'—'}</span><span>${r.status==='radio_verified'?this.tr('Verificato via radio','Radio verified'):r.error||r.status}</span></div>`)}`:nothing}
+   </cc-ha-card>
    <cc-ha-card class="cc-card"><h2>Configurazione multipla</h2><p class="cc-caption">Solo entità con stesso produttore, modello, parametro e vincoli. I dispositivi offline sono esclusi.</p>
    ${compatible.length?html`<select aria-label="Parametro comune" .value=${key} @change=${ev=>{this._batchKey=ev.target.value;this._batchSelected=new Set();this._batchOutcomes=[];this.requestUpdate();}}>${compatible.map(([k,rs])=>html`<option value=${k} ?selected=${k===key}>${rs[0].d.model} · ${this.smartConfigurationLabel(rs[0].item)||rs[0].item.registry?.original_name||rs[0].item.id} (${rs.length})</option>`)}</select>
    ${matches.map(({d,item})=>html`<div class="z-setting"><label><input type="checkbox" ?checked=${this._batchSelected?.has(item.id)} ?disabled=${this._configBusy||d.status!=='online'||['unknown','unavailable'].includes(item.state.state)} @change=${ev=>{this._batchSelected=new Set(this._batchSelected||[]);ev.target.checked?this._batchSelected.add(item.id):this._batchSelected.delete(item.id);this.requestUpdate();}}> ${d.name}</label><span>${item.state.state}</span></div>`)}
