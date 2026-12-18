@@ -88,3 +88,55 @@ class ReportingTests(unittest.IsolatedAsyncioTestCase):
             cluster.general_command.return_value=[[types.SimpleNamespace(status=1,config=cfg)]]
             with self.assertRaises(ValueError):
                 await adapter.read_reporting(None,"device",1,1026,"in",1)
+
+
+class SmartSwitchTests(unittest.TestCase):
+    def setUp(self):
+        from enum import IntEnum
+        class Mode(IntEnum):
+            Toggle = 0
+            State = 1
+            Momentary = 2
+        self.mode = Mode
+        self.definition = types.SimpleNamespace(id=0xD030, name="external_switch_type", type=Mode, access=Access.Read | Access.Write)
+        self.device = types.SimpleNamespace(manufacturer="_TZ3000_m8f3z8ju", model="TS000F")
+        self.cluster = types.SimpleNamespace(cluster_id=0xE001, endpoint=types.SimpleNamespace(device=self.device))
+        mock = patch.dict(sys.modules, {"zigpy.zcl.foundation": types.SimpleNamespace(ZCLAttributeAccess=Access)})
+        mock.start()
+        self.addCleanup(mock.stop)
+
+    def test_allowed_modes(self):
+        for value in (0, 1, 2):
+            with self.subTest(value=value):
+                self.assertEqual(adapter.validate_smart_switch(self.cluster, self.definition, value), self.mode(value))
+
+    def test_invalid_modes(self):
+        for value in (-1, 3, 255, True, 1.0, "1", None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                adapter.validate_smart_switch(self.cluster, self.definition, value)
+
+    def test_wrong_identity(self):
+        for obj, key, wrong in (
+            (self.device, "manufacturer", "_TZ3000_unknown"),
+            (self.device, "model", "TS011F"),
+            (self.cluster, "cluster_id", 6),
+            (self.definition, "id", 0xD031),
+            (self.definition, "name", "other"),
+        ):
+            with self.subTest(key=key), patch.object(obj, key, wrong), self.assertRaises(ValueError):
+                adapter.validate_smart_switch(self.cluster, self.definition, 0)
+
+    def test_mapping_mismatch(self):
+        from enum import IntEnum
+        class Wrong(IntEnum):
+            Toggle = 0
+            State = 2
+            Momentary = 1
+        self.definition.type = Wrong
+        with self.assertRaises(ValueError):
+            adapter.validate_smart_switch(self.cluster, self.definition, 0)
+
+    def test_readonly(self):
+        self.definition.access = Access.Read
+        with self.assertRaises(ValueError):
+            adapter.validate_smart_switch(self.cluster, self.definition, 0)
