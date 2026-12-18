@@ -589,6 +589,30 @@ class ZCCPanel extends LitElement {
      }
    }finally{this._batchOutcomes=outcomes;this._configBusy=false;await this.loadConfigurationHistory();this.requestUpdate();}
  }
+ configurationBackup(devices) {
+   const entries=[], skipped=[];
+   for(const d of devices){
+     for(const item of this.configurationEntities(d)){
+       const signature=this.batchConfigurationSignature(d,item);
+       if(!signature||!this.batchConfigurationAvailable(d,item)||!this.batchConfigurationValue(item,String(item.state.state))){
+         skipped.push({device:d.id,entity_id:item.id,reason:'unavailable_or_unclassified'});continue;
+       }
+       entries.push({device:d.id,manufacturer:d.manufacturer,model:d.model,entity_id:item.id,signature,value:String(item.state.state),source:'ha_state'});
+     }
+   }
+   return {schema:'zcc-native-configuration',version:1,created:new Date().toISOString(),entries,skipped};
+ }
+ async exportConfigurationBackup(devices) {
+   if(!this.admin||this._configBusy)return;
+   this._configBusy=true;this.requestUpdate();
+   try{
+     if(!await confirmPrompt(this,this.tr('Il backup contiene identificativi privati e valori Home Assistant, non una lettura radio. Salvare localmente?','The backup contains private identifiers and Home Assistant states, not radio reads. Save locally?')))return;
+     downloadReport(this.configurationBackup(devices),'zigbee-configuration-backup.json');
+   }finally{this._configBusy=false;this.requestUpdate();}
+ }
+ configurationBackupView(data) {
+   return html`<cc-ha-card class="cc-card"><h2>${this.tr('Backup configurazioni','Configuration backup')}</h2><p class="cc-caption">${this.tr('Esporta i parametri nativi disponibili. Il file è privato; non condividerlo come report di supporto. Gli attributi ZCL e il reporting non sono inclusi.','Export available native settings. This is a private file; do not share it as a support report. ZCL attributes and reporting are not included.')}</p><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.exportConfigurationBackup(data.devices)}>${this.tr('Esporta backup JSON','Export JSON backup')}</cc-ha-action></cc-ha-card>`;
+ }
  configurationOverview(data) {
    const rows=data.devices.filter(d=>this.configurationEntities(d).length);
    const candidates=rows.flatMap(d=>this.configurationEntities(d).map(item=>({d,item}))).filter(({d,item})=>this.batchConfigurationAvailable(d,item));
@@ -604,7 +628,7 @@ class ZCCPanel extends LitElement {
    ${compatible.length?html`<select aria-label="Parametro comune" .value=${key} @change=${ev=>{this._batchKey=ev.target.value;this._batchSelected=new Set();this._batchOutcomes=[];this.requestUpdate();}}>${compatible.map(([k,rs])=>html`<option value=${k} ?selected=${k===key}>${rs[0].d.model} · ${this.smartConfigurationLabel(rs[0].item)||rs[0].item.registry?.original_name||rs[0].item.id} (${rs.length})</option>`)}</select>
    ${matches.map(({d,item})=>html`<div class="z-setting"><label><input type="checkbox" ?checked=${this._batchSelected?.has(item.id)} ?disabled=${this._configBusy||d.status!=='online'||['unknown','unavailable'].includes(item.state.state)} @change=${ev=>{this._batchSelected=new Set(this._batchSelected||[]);ev.target.checked?this._batchSelected.add(item.id):this._batchSelected.delete(item.id);this.requestUpdate();}}> ${d.name}</label><span>${item.state.state}</span></div>`)}
    <div class="z-actions">${domain==="number"?html`<input id="batch-value" type="number" aria-label=${this.tr("Nuovo valore","New value")} min=${attrs.min} max=${attrs.max} step=${attrs.step} placeholder=${this.tr("Nuovo valore","New value")}>`:html`<select id="batch-value" aria-label=${this.tr("Nuovo valore","New value")}><option value="">${this.tr("Seleziona valore","Select value")}</option>${(domain==="switch"?["off","on"]:attrs.options||[]).map(v=>html`<option value=${v}>${v}</option>`)}</select>`}<button ?disabled=${!this.admin||this._configBusy||!selected.length} @click=${ev=>this.applyConfigurationBatch(selected,ev.currentTarget.parentElement.querySelector('#batch-value').value)}>Applica a ${selected.length}</button></div>`:html`<p>Nessun gruppo di parametri compatibili.</p>`}
-   ${(this._batchOutcomes||[]).map(r=>html`<div class="z-setting"><span>${r.name} · ${r.id}</span><span>${r.status==='state_verified'?'Stato HA verificato':r.status}</span></div>`)}</cc-ha-card>${this.configurationHistoryView()}`;
+   ${(this._batchOutcomes||[]).map(r=>html`<div class="z-setting"><span>${r.name} · ${r.id}</span><span>${r.status==='state_verified'?'Stato HA verificato':r.status}</span></div>`)}</cc-ha-card>${this.configurationBackupView(data)}${this.configurationHistoryView()}`;
  }
 
   detail(d, data) {
