@@ -589,6 +589,37 @@ class ZCCPanel extends LitElement {
      }
    }finally{this._batchOutcomes=outcomes;this._configBusy=false;await this.loadConfigurationHistory();this.requestUpdate();}
  }
+ async captureSmartRadioBackup(devices) {
+   const entries=[],skipped=[],modes=['Toggle','State','Momentary'];
+   for(const d of devices.filter(d=>d.manufacturer==='_TZ3000_m8f3z8ju'&&d.model==='TS000F')){
+     if(d.status!=='online'){skipped.push({device:d.id,reason:'offline'});continue;}
+     try{
+       const clusters=await fetchDeviceClusters(this._hass,d.id);
+       for(const c of clusters.filter(c=>c.id===0xE001&&c.type==='in'&&Number.isInteger(c.endpoint_id)&&c.endpoint_id>=1&&c.endpoint_id<=240)){
+         try{
+           const attrs=await fetchClusterAttributes(this._hass,d.id,c.endpoint_id,c.id,c.type);
+           if(!attrs.some(a=>a.id===0xD030&&a.name==='external_switch_type'))continue;
+           const raw=await readClusterAttribute(this._hass,d.id,c.endpoint_id,0xE001,'in',0xD030);
+           const value=typeof raw==='number'&&Number.isInteger(raw)?modes[raw]:modes.find(m=>raw===m||raw==='ExternalSwitchType.'+m);
+           if(!value)throw new Error('Unrecognized radio value');
+           entries.push({device:d.id,manufacturer:d.manufacturer,model:d.model,endpoint:c.endpoint_id,cluster:0xE001,cluster_type:'in',attribute:0xD030,value:modes.indexOf(value),source:'zha_attribute_read',read_at:new Date().toISOString()});
+         }catch(e){skipped.push({device:d.id,endpoint:c.endpoint_id,reason:'attribute_read_failed'});}
+       }
+     }catch(e){skipped.push({device:d.id,reason:'cluster_discovery_failed'});}
+   }
+   return {schema:'zcc-smart-zcl-configuration',version:1,created:new Date().toISOString(),entries,skipped};
+ }
+ async exportSmartRadioBackup(devices) {
+   if(!this.admin||this._configBusy)return;
+   this._configBusy=true;this.requestUpdate();
+   try{
+     if(!await confirmPrompt(this,this.tr('Leggere via ZHA gli attributi intelligenti dei dispositivi compatibili e salvare un file privato? Nessuna scrittura.','Read smart attributes from compatible devices through ZHA and save a private file? No writes.')))return;
+     const backup=await this.captureSmartRadioBackup(devices);
+     downloadReport(backup,'zigbee-smart-zcl-backup.json');
+     this.notice=this.tr('Parametri acquisiti','Captured settings')+': '+backup.entries.length+' · '+this.tr('Non acquisiti','Skipped')+': '+backup.skipped.length;
+   }catch(e){this.notice=String(e.message||e);}
+   finally{this._configBusy=false;this.requestUpdate();}
+ }
  configurationBackup(devices) {
    const entries=[], skipped=[];
    for(const d of devices){
@@ -660,7 +691,7 @@ class ZCCPanel extends LitElement {
    this.requestUpdate();
  }
  configurationBackupView(data) {
-   return html`<cc-ha-card class="cc-card"><h2>${this.tr('Backup configurazioni','Configuration backup')}</h2><p class="cc-caption">${this.tr('Esporta i parametri nativi disponibili. Il file è privato; non condividerlo come report di supporto. Gli attributi ZCL e il reporting non sono inclusi.','Export available native settings. This is a private file; do not share it as a support report. ZCL attributes and reporting are not included.')}</p><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.exportConfigurationBackup(data.devices)}>${this.tr('Esporta backup JSON','Export JSON backup')}</cc-ha-action><div class="z-actions"><label>${this.tr('Importa backup per anteprima','Import backup for preview')} <input type="file" accept=".json,application/json" ?disabled=${!this.admin||this._configBusy} @change=${ev=>{const file=ev.target.files?.[0];ev.target.value='';this.importConfigurationBackup(file,data);}}></label></div>${this._restoreError?html`<p class="bad">${this._restoreError}</p>`:nothing}${this._restoreBackup?html`<p>${this.tr('Parametri da ripristinare','Settings to restore')}: ${this._restoreRows.filter(r=>r.changed).length} · ${this.tr('Non compatibili','Incompatible')}: ${this._restoreRows.filter(r=>!r.valid).length}</p><p class="cc-caption">${this.tr('Seleziona un parametro differente per ripristinarlo.','Select a different setting to restore.')}</p><cc-ha-action ?disabled=${this._configBusy} @click=${()=>this.refreshBackupPreview()}>${this.tr('Aggiorna anteprima','Refresh preview')}</cc-ha-action>${this._restoreRows.map(r=>html`<div class="z-setting"><div><strong>${r.device}</strong><p>${r.entry.entity_id}</p></div><span>${r.current??'—'} → ${r.entry.value} · ${r.valid?(r.changed?this.tr('Differente','Different'):this.tr('Invariato','Unchanged')):this.tr('Non compatibile','Incompatible')}</span>${r.changed?html`<cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.restoreBackupEntry(r)}>${this.tr('Ripristina','Restore')}</cc-ha-action>`:nothing}</div>`) }`:nothing}</cc-ha-card>`;
+   return html`<cc-ha-card class="cc-card"><h2>${this.tr('Backup configurazioni','Configuration backup')}</h2><p class="cc-caption">${this.tr('Esporta separatamente i parametri nativi e gli attributi ZCL intelligenti supportati. I file sono privati; il reporting non è incluso.','Export native settings and supported smart ZCL attributes separately. Files are private; reporting is not included.')}</p><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.exportConfigurationBackup(data.devices)}>${this.tr('Esporta backup JSON','Export JSON backup')}</cc-ha-action><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.exportSmartRadioBackup(data.devices)}>${this.tr('Esporta backup ZCL intelligente','Export smart ZCL backup')}</cc-ha-action><p class="cc-caption">${this.tr('Il backup ZCL legge solo i modelli autorizzati. Per ora il file ZCL non è importabile.','ZCL backup reads only supported models. ZCL import is not available yet.')}</p><div class="z-actions"><label>${this.tr('Importa backup per anteprima','Import backup for preview')} <input type="file" accept=".json,application/json" ?disabled=${!this.admin||this._configBusy} @change=${ev=>{const file=ev.target.files?.[0];ev.target.value='';this.importConfigurationBackup(file,data);}}></label></div>${this._restoreError?html`<p class="bad">${this._restoreError}</p>`:nothing}${this._restoreBackup?html`<p>${this.tr('Parametri da ripristinare','Settings to restore')}: ${this._restoreRows.filter(r=>r.changed).length} · ${this.tr('Non compatibili','Incompatible')}: ${this._restoreRows.filter(r=>!r.valid).length}</p><p class="cc-caption">${this.tr('Seleziona un parametro differente per ripristinarlo.','Select a different setting to restore.')}</p><cc-ha-action ?disabled=${this._configBusy} @click=${()=>this.refreshBackupPreview()}>${this.tr('Aggiorna anteprima','Refresh preview')}</cc-ha-action>${this._restoreRows.map(r=>html`<div class="z-setting"><div><strong>${r.device}</strong><p>${r.entry.entity_id}</p></div><span>${r.current??'—'} → ${r.entry.value} · ${r.valid?(r.changed?this.tr('Differente','Different'):this.tr('Invariato','Unchanged')):this.tr('Non compatibile','Incompatible')}</span>${r.changed?html`<cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.restoreBackupEntry(r)}>${this.tr('Ripristina','Restore')}</cc-ha-action>`:nothing}</div>`) }`:nothing}</cc-ha-card>`;
  }
  configurationOverview(data) {
    const rows=data.devices.filter(d=>this.configurationEntities(d).length);
