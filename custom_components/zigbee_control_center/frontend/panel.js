@@ -572,39 +572,48 @@ class ZCCPanel extends LitElement {
    const targets=batch.rows.filter(r=>batch.selected?.has(r.key)&&!r.error&&Number.isInteger(r.before)&&r.before>=0&&r.before<=2&&r.before!==value);
    if(!targets.length||new Set(targets.map(r=>r.key)).size!==targets.length||targets.some(r=>r.manufacturer!=='_TZ3000_m8f3z8ju'||r.model!=='TS000F'))return;
    this._configBusy=true;batch.applying=true;batch.cancelRequested=false;batch.outcomes=[];this.requestUpdate();
-   const outcomes=[];
+   const outcomes=batch.outcomes;let writeAttempted=false;
+   const invalidate=(row,error)=>{row.value=null;row.before=null;row.error=String(error.message||error);batch.selected.delete(row.key);};
+   const cancelled=row=>{outcomes.push({key:row?.key,device:row?.device,endpoint:row?.endpoint,status:'cancelled_before_write'});this.notice=this.tr('Batch annullato; nessuna ulteriore scrittura.','Batch cancelled; no further writes.');this.requestUpdate();};
    try{
-     if(!await confirmPrompt(this,this.tr('Applicare ','Apply ')+batch.mode+this.tr(' a ',' to ')+targets.length+this.tr(' endpoint TS000F? Verrà creato un backup preventivo e ogni scrittura sarà verificata via radio.',' TS000F endpoints? A preventive backup will be created and every write verified over radio.')))return;
+     if(!await confirmPrompt(this,this.tr('Applicare ','Apply ')+batch.mode+this.tr(' a ',' to ')+targets.length+this.tr(' endpoint TS000F? Verrà creato un backup preventivo e ogni scrittura sarà verificata via radio.',' TS000F endpoints? A preventive backup will be created and every write verified over radio.'))){cancelled(targets[0]);return;}
      const backupEntries=[];
      for(const row of targets){
-       const raw=await readClusterAttribute(this._hass,row.ieee,row.endpoint,0xE001,'in',0xD030);
-       const live=typeof raw==='number'&&Number.isInteger(raw)?modes[raw]:modes.find(m=>raw===m||raw==='ExternalSwitchType.'+m);
-       if(!live||modes.indexOf(live)!==row.before)throw new Error(this.tr('Anteprima non più valida per ','Preview is stale for ')+row.device+' · EP '+row.endpoint+'. '+this.tr('Nessuna scrittura eseguita.','No writes were made.'));
+       if(batch.cancelRequested){cancelled(row);return;}
+       try{
+         const raw=await readClusterAttribute(this._hass,row.ieee,row.endpoint,0xE001,'in',0xD030);
+         const live=typeof raw==='number'&&Number.isInteger(raw)?modes[raw]:modes.find(m=>raw===m||raw==='ExternalSwitchType.'+m);
+         if(!live||modes.indexOf(live)!==row.before)throw new Error(this.tr('Anteprima non più valida per ','Preview is stale for ')+row.device+' · EP '+row.endpoint+'. '+this.tr('Nessuna scrittura eseguita.','No writes were made.'));
+       }catch(e){invalidate(row,e);throw e;}
+       if(batch.cancelRequested){cancelled(row);return;}
        backupEntries.push({device:row.ieee,manufacturer:row.manufacturer,model:row.model,endpoint:row.endpoint,cluster:0xE001,cluster_type:'in',attribute:0xD030,value:row.before,source:'zha_attribute_read',read_at:new Date().toISOString()});
      }
      downloadReport({schema:'zcc-smart-zcl-configuration',version:1,created:new Date().toISOString(),entries:backupEntries,skipped:[]},'zigbee-smart-zcl-pre-batch-backup.json');
-     if(!await confirmPrompt(this,this.tr('Il download del backup è stato avviato. Verifica di aver salvato il file prima di autorizzare le scritture radio. Continuare?','The backup download has started. Verify that you saved the file before authorizing radio writes. Continue?')))return;
+     if(!await confirmPrompt(this,this.tr('Il download del backup è stato avviato. Verifica di aver salvato il file prima di autorizzare le scritture radio. Continuare?','The backup download has started. Verify that you saved the file before authorizing radio writes. Continue?'))){cancelled(targets[0]);return;}
      for(const row of targets){
-       if(batch.cancelRequested){outcomes.push({key:row.key,device:row.device,endpoint:row.endpoint,status:'cancelled_before_write'});break;}
+       if(batch.cancelRequested){cancelled(row);break;}
        try{
          const raw=await readClusterAttribute(this._hass,row.ieee,row.endpoint,0xE001,'in',0xD030);
          const live=typeof raw==='number'&&Number.isInteger(raw)?modes[raw]:modes.find(m=>raw===m||raw==='ExternalSwitchType.'+m);
          if(!live||modes.indexOf(live)!==row.before)throw new Error(this.tr('Valore cambiato dopo il backup; batch interrotto.','Value changed after backup; batch stopped.'));
+         if(batch.cancelRequested){cancelled(row);break;}
+         writeAttempted=true;
          const reply=await this._hass.callWS({type:'zigbee_control_center/configuration_attribute',ieee:row.ieee,endpoint_id:row.endpoint,cluster_id:0xE001,cluster_type:'in',attribute_id:0xD030,value,expected_before:row.before,smart_switch:true,confirm:true});
          if(reply?.status!=='radio_verified'||reply.after!==value)throw new Error(this.tr('Scrittura non verificata dal backend.','Backend did not verify the write.'));
          const afterRaw=await readClusterAttribute(this._hass,row.ieee,row.endpoint,0xE001,'in',0xD030);
          const after=typeof afterRaw==='number'&&Number.isInteger(afterRaw)?modes[afterRaw]:modes.find(m=>afterRaw===m||afterRaw==='ExternalSwitchType.'+m);
          if(after!==batch.mode)throw new Error(this.tr('Rilettura radio finale non corrispondente.','Final radio readback does not match.'));
          outcomes.push({key:row.key,device:row.device,endpoint:row.endpoint,status:'radio_verified',value:batch.mode});
-         row.value=batch.mode;row.before=value;
-       }catch(e){outcomes.push({key:row.key,device:row.device,endpoint:row.endpoint,status:'failed',error:String(e.message||e)});break;}
+         row.value=batch.mode;row.before=value;this.requestUpdate();
+       }catch(e){invalidate(row,e);outcomes.push({key:row.key,device:row.device,endpoint:row.endpoint,status:'failed',error:String(e.message||e)});this.requestUpdate();break;}
      }
      this.notice=this.tr('Batch ZCL terminato: ','ZCL batch finished: ')+outcomes.filter(x=>x.status==='radio_verified').length+'/'+targets.length+' '+this.tr('verificati.','verified.');
    }catch(e){
      outcomes.push({status:'aborted',error:String(e.message||e)});
      this.notice=String(e.message||e);
    }finally{
-     batch.applying=false;batch.outcomes=outcomes;this._configBusy=false;this.requestUpdate();
+     try{if(writeAttempted)await this.loadConfigurationHistory?.();}
+     finally{batch.applying=false;batch.outcomes=outcomes;this._configBusy=false;this.requestUpdate();}
    }
  }
  smartConfigurationView(d) {
@@ -839,9 +848,9 @@ class ZCCPanel extends LitElement {
    const zclChanged=zclSelected.filter(r=>r.value!==zclBatch?.mode);
    return html`<cc-ha-card class="cc-card"><h2>Configurazioni dispositivi</h2><p class="cc-caption">Dispositivi con parametri esposti da ZHA: ${rows.length}</p>${rows.map(d=>html`<div class="z-setting"><span>${d.name} · ${this.configurationEntities(d).length} parametri</span><button @click=${()=>{this.go(d.id);this.detailTab='configuration';}}>Configura</button></div>`)}</cc-ha-card>
    <cc-ha-card class="cc-card"><h2>Configurazione multipla ZCL</h2><p class="cc-caption">Solo Tuya TS000F identificati esattamente (_TZ3000_m8f3z8ju), cluster server 0xE001, attributo 0xD030. Lettura radio, backup preventivo e verifica per endpoint.</p>
-   <div class="z-actions"><button ?disabled=${!this.admin||this._configBusy} @click=${()=>this.inspectSmartZclBatch(data.devices)}>${this.tr('Analizza TS000F','Inspect TS000F')}</button>${zclBatch?.applying?html`<button @click=${()=>{zclBatch.cancelRequested=true;this.requestUpdate();}}>${this.tr('Interrompi dopo endpoint corrente','Stop after current endpoint')}</button>`:nothing}</div>
+   <div class="z-actions"><button ?disabled=${!this.admin||this._configBusy} @click=${()=>this.inspectSmartZclBatch(data.devices)}>${this.tr('Analizza TS000F','Inspect TS000F')}</button>${zclBatch?.applying?html`<button ?disabled=${zclBatch.cancelRequested} @click=${()=>{zclBatch.cancelRequested=true;this.requestUpdate();}}>${zclBatch.cancelRequested?this.tr('Interruzione richiesta…','Cancellation requested…'):this.tr('Interrompi dopo endpoint corrente','Stop after current endpoint')}</button>`:nothing}</div>
    ${zclBatch?.loading?html`<p>${this.tr('Lettura metadati e valori radio…','Reading metadata and radio values…')}</p>`:nothing}
-   ${zclBatch&&!zclBatch.loading?html`${zclBatch.rows.map(r=>html`<div class="z-setting"><label><input type="checkbox" ?checked=${zclBatch.selected.has(r.key)} ?disabled=${this._configBusy||Boolean(r.error)} @change=${ev=>{const next=new Set(zclBatch.selected);ev.target.checked?next.add(r.key):next.delete(r.key);zclBatch.selected=next;this.requestUpdate();}}> ${r.device} · EP ${r.endpoint}</label><span>${r.error?html`<small class="bad">${r.error}</small>`:r.value}</span></div>`)}
+   ${zclBatch&&!zclBatch.loading?html`${zclBatch.rows.map(r=>html`<div class="z-setting"><label><input type="checkbox" ?checked=${zclBatch.selected.has(r.key)} ?disabled=${this._configBusy||Boolean(r.error)} @change=${ev=>{const next=new Set(zclBatch.selected);ev.target.checked?next.add(r.key):next.delete(r.key);zclBatch.selected=next;this.requestUpdate();}}> ${r.device} · EP ${r.endpoint}</label><span>${r.error?html`<small class="bad">${r.error} · ${this.tr('Ripetere l’analisi per aggiornare il valore','Inspect again to refresh the value')}</small>`:r.value}</span></div>`)}
    <div class="z-actions"><select aria-label="Tipo interruttore ZCL" .value=${zclBatch.mode} ?disabled=${this._configBusy} @change=${ev=>{zclBatch.mode=ev.target.value;this.requestUpdate();}}>${['Toggle','State','Momentary'].map(m=>html`<option value=${m}>${m}</option>`)}</select><button ?disabled=${!this.admin||this._configBusy||!zclChanged.length} @click=${()=>this.applySmartZclBatch()}>${this.tr('Applica a','Apply to')} ${zclChanged.length}</button></div>
    ${zclBatch.skipped?html`<p class="cc-caption">${this.tr('Dispositivi/endpoint non disponibili o non leggibili: ','Unavailable or unreadable devices/endpoints: ')}${zclBatch.skipped}</p>`:nothing}
    ${zclBatch.outcomes?.map(r=>html`<div class="z-setting"><span>${r.device||''} · EP ${r.endpoint??'—'}</span><span>${r.status==='radio_verified'?this.tr('Verificato via radio','Radio verified'):r.error||r.status}</span></div>`)}`:nothing}
