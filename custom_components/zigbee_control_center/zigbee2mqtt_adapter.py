@@ -5,9 +5,11 @@ device state/availability topics. No command topics are generated.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 import re
+import time
 from copy import deepcopy
 from typing import Any
 
@@ -193,8 +195,7 @@ class Zigbee2MqttInventory:
                 last = value["last_seen"]
                 state["last_seen"] = _string(last) if isinstance(last, str) else _number(last, 0, 1e15)
             stamp = _number(received_at, 0, 1e15)
-            if stamp is not None:
-                state["received_at"] = stamp
+            state["received_at"] = stamp
             return True
         except (ValueError, TypeError, RecursionError):
             if topic == inventory_topic:
@@ -224,3 +225,150 @@ class Zigbee2MqttInventory:
                 "bridge_state": self.bridge_state, "inventory_received": self.inventory_received,
                 "inventory_valid": self.inventory_valid, "inventory_error": self.inventory_error,
                 "read_only": True, "devices": devices}
+
+
+class Zigbee2MqttSubscriptions:
+    """Transport-agnostic, exact-topic subscription lifecycle on one event loop.
+
+    subscribe(topic, receive) is async and returns a synchronous unsubscribe
+    callback. receive(topic, payload, retained) must run on the event loop.
+    Registration is not acknowledgement from the MQTT broker.
+    """
+
+    def __init__(self, subscribe, base_topic: str = "zigbee2mqtt") -> None:
+        self.inventory = Zigbee2MqttInventory(base_topic)
+        self._subscribe = subscribe
+        self._registered = {}
+        self._tokens = {}
+        self._owners = {}
+        self._retained_blocked = set()
+        self._worker = None
+        self._dirty = False
+        self._epoch = 0
+        self._closed = False
+        self.connected = False
+        self.subscription_error = None
+
+    def _binding(self, topic):
+        if not self.connected or self._closed:
+            return None
+        if topic in self.inventory.bridge_topics:
+            return ("bridge", topic)
+        return self.inventory._topics.get(topic) if self.inventory.inventory_valid else None
+
+    def _desired(self):
+        if not self.connected or self._closed:
+            return {}
+        return {topic: self._binding(topic) for topic in (
+            *self.inventory.bridge_topics, *self.inventory.device_topics
+        )}
+
+    def set_connected(self, connected: bool) -> None:
+        if self._closed:
+            return
+        if self.connected != connected:
+            self.connected = connected
+            self._epoch += 1
+            if not connected:
+                # A disconnected MQTT client cannot attest to any cached availability.
+                self.inventory = Zigbee2MqttInventory(self.inventory.base_topic)
+                self._tokens.clear()
+        self.reconcile()
+
+    def reconcile(self) -> None:
+        if self._closed:
+            return
+        self._dirty = True
+        if self._worker is None or self._worker.done():
+            self._worker = asyncio.create_task(self._run())
+
+    def _remove(self, topic):
+        self._tokens.pop(topic, None)
+        registered = self._registered.pop(topic, None)
+        if registered:
+            try:
+                registered[2]()
+            except Exception:
+                self.subscription_error = "unsubscribe_failed"
+
+    async def _run(self):
+        while self._dirty and not self._closed:
+            self._dirty = False
+            self.subscription_error = None
+            desired = self._desired()
+            for topic, (binding, epoch, _) in list(self._registered.items()):
+                if epoch != self._epoch or desired.get(topic) != binding or topic not in self._tokens:
+                    self._remove(topic)
+            for topic, binding in desired.items():
+                if self._closed:
+                    break
+                if topic in self._registered or self._binding(topic) != binding:
+                    continue
+                epoch, token = self._epoch, object()
+                self._tokens[topic] = token
+
+                def receive(actual_topic, payload, retained=False, *,
+                            expected=topic, expected_binding=binding,
+                            expected_epoch=epoch, expected_token=token):
+                    if (actual_topic != expected or self._closed
+                            or self._epoch != expected_epoch
+                            or self._tokens.get(expected) is not expected_token
+                            or self._binding(expected) != expected_binding):
+                        return
+                    if retained and expected in self._retained_blocked:
+                        return
+                    # A retained message has no trustworthy receive/sample time.
+                    self.inventory.ingest(expected, payload, None if retained else time.time())
+                    if expected == self.inventory.bridge_topics[0]:
+                        current = self.inventory._topics if self.inventory.inventory_valid else {}
+                        for device_topic, owner in current.items():
+                            if device_topic in self._owners and self._owners[device_topic] != owner:
+                                # Never attribute retained data from a known previous owner.
+                                self._retained_blocked.add(device_topic)
+                            self._owners[device_topic] = owner
+                        for device_topic, (old_binding, _, _) in self._registered.items():
+                            if device_topic not in self.inventory.bridge_topics and current.get(device_topic) != old_binding:
+                                self._tokens.pop(device_topic, None)
+                        self.reconcile()
+
+                try:
+                    remove = await self._subscribe(topic, receive)
+                except Exception:
+                    self._tokens.pop(topic, None)
+                    self.subscription_error = "subscribe_failed"
+                    continue
+                if (self._closed or self._epoch != epoch
+                        or self._binding(topic) != binding or self._tokens.get(topic) is not token):
+                    self._tokens.pop(topic, None)
+                    try:
+                        remove()
+                    except Exception:
+                        self.subscription_error = "unsubscribe_failed"
+                    continue
+                self._registered[topic] = (binding, epoch, remove)
+
+    async def wait_idle(self) -> None:
+        """Wait for pending reconciliation (used during lifecycle tests)."""
+        if self._worker:
+            await self._worker
+
+    async def close(self) -> None:
+        self._closed = True
+        self.connected = False
+        self._epoch += 1
+        self._tokens.clear()
+        self.inventory = Zigbee2MqttInventory(self.inventory.base_topic)
+        try:
+            await self.wait_idle()
+        finally:
+            for topic in list(self._registered):
+                self._remove(topic)
+
+    def snapshot(self):
+        result = self.inventory.snapshot()
+        return {**result, "mqtt_connected": self.connected,
+                "registered_topics": len(self._registered),
+                "desired_topics": len(self._desired()),
+                "subscription_error": self.subscription_error,
+                "detected": result["inventory_received"] and result["inventory_valid"],
+                "closed": self._closed}
