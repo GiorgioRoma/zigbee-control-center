@@ -223,6 +223,78 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
 
 
 
+
+ // ZCL restore: verify metadata, target-only reads and final confirmation race.
+ const secondDevice={...device,id:'other-test',name:'Other relay'};
+ const secondEntry={...zclEntry,device:secondDevice.id};
+ const restoreBackup={schema:'zcc-smart-zcl-configuration',version:1,entries:[zclEntry,secondEntry]};
+ smart._restoreBackup=restoreBackup;smart.data={devices:[device,secondDevice]};
+ let radioReads=[],metaReads=[],writes=[],historyLoads=0;
+ let radioValues=new Map([[device.id,0],[secondDevice.id,1]]);
+ smartContext.fetchDeviceClusters=async(_hass,id)=>{metaReads.push(id);return [{id:0xE001,type:'in',endpoint_id:1}];};
+ smartContext.fetchClusterAttributes=async()=>[{id:0xD030,name:'external_switch_type'}];
+ smartContext.readClusterAttribute=async(_hass,id)=>{radioReads.push(id);return radioValues.get(id);};
+ smart.loadConfigurationHistory=async()=>{historyLoads++;};
+ smart._hass={callWS:async payload=>{writes.push(payload);radioValues.set(payload.ieee,payload.value);return {status:'radio_verified',after:payload.value};}};
+ smartContext.confirmSequence=null;smartContext.confirmWrite=true;
+ smart._restoreRows=await smart.smartRadioRestorePreview(restoreBackup,smart.data.devices);
+ assert.equal(smart._restoreRows.length,2);
+ assert.ok(smart._restoreRows.every(r=>r.valid&&r.changed));
+ const previewOther=smart._restoreRows[1];
+ radioReads=[];metaReads=[];
+ await smart.restoreSmartRadioBackupEntry(smart._restoreRows[0]);
+ assert.equal(writes.length,1);
+ assert.equal(radioReads.length,4);
+ assert.ok(radioReads.every(id=>id===device.id));
+ assert.ok(metaReads.every(id=>id===device.id));
+ assert.equal(smart._restoreRows[0].changed,false);
+ assert.equal(smart._restoreRows[0].current,2);
+ assert.equal(smart._restoreRows[1],previewOther);
+ assert.equal(historyLoads,1);
+ console.log('PASS: selective ZCL restore reads only chosen endpoint and preserves other preview rows');
+
+ radioValues.set(device.id,0);
+ smart._restoreRows=await smart.smartRadioRestorePreview(restoreBackup,smart.data.devices);
+ writes=[];radioReads=[];
+ let confirmations=0;
+ smartContext.confirmPrompt=async()=>{if(++confirmations===2)radioValues.set(device.id,1);return true;};
+ await smart.restoreSmartRadioBackupEntry(smart._restoreRows[0]);
+ assert.equal(writes.length,0);
+ assert.match(smart._restoreError,/changed/);
+ assert.equal(smart._restoreRows[0].valid,false);
+ assert.equal(smart._restoreRows[0].current,null);
+ assert.equal(historyLoads,1);
+ console.log('PASS: change during second confirmation aborts before write and requires a fresh preview');
+
+ smartContext.confirmPrompt=async()=>true;
+ radioValues.set(device.id,0);
+ smart._restoreRows=await smart.smartRadioRestorePreview(restoreBackup,smart.data.devices);
+ let readCount=0;
+ smartContext.readClusterAttribute=async(_hass,id)=>{if(++readCount===4)return 1;return radioValues.get(id);};
+ await smart.restoreSmartRadioBackupEntry(smart._restoreRows[0]);
+ assert.equal(writes.length,1);
+ assert.match(smart._restoreError,/verification does not match/);
+ assert.equal(smart._restoreRows[0].valid,false);
+ assert.equal(smart._restoreRows[0].current,null);
+ assert.equal(historyLoads,2);
+ assert.equal(smart._configBusy,false);
+ console.log('PASS: independent readback failure invalidates selected preview and refreshes journal');
+
+ radioReads=[];
+ smartContext.readClusterAttribute=async(_hass,id)=>{radioReads.push(id);return radioValues.get(id);};
+ const offlinePreview=await smart.smartRadioRestorePreview(restoreBackup,[{...device,status:'offline'},{...secondDevice,model:'other'}]);
+ assert.equal(radioReads.length,0);
+ assert.match(offlinePreview[0].reason,/not online/);
+ assert.match(offlinePreview[1].reason,/model differs/);
+ smartContext.fetchDeviceClusters=async()=>[{id:0xE001,type:'out',endpoint_id:1}];
+ const missingCluster=await smart.smartRadioRestorePreview(restoreBackup,[device,secondDevice]);
+ assert.equal(radioReads.length,0);
+ assert.ok(missingCluster.every(r=>!r.valid&&/server cluster not found/.test(r.reason)));
+ await assert.rejects(smart.smartRadioRestorePreview({...restoreBackup,entries:[zclEntry,zclEntry]},smart.data.devices),/Duplicate/);
+ await assert.rejects(smart.smartRadioRestorePreview({...restoreBackup,entries:[zclEntry,{...secondEntry,endpoint:0}]},smart.data.devices),/Invalid/);
+ assert.equal(radioReads.length,0);
+ console.log('PASS: offline, wrong-model, missing server-cluster, malformed and duplicate backup entries are blocked before radio reads');
+
 // ZCL batch regression: exact device/cluster/attribute allowlist, preventive backup,
 // stale-state refusal, serialized per-endpoint writes and mandatory radio readback.
 const startBatch=panel.indexOf(' async inspectSmartZclBatch(devices) {');
