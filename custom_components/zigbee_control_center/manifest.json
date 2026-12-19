@@ -2,6 +2,7 @@
   "domain": "zigbee_control_center",
   "name": "Zigbee Control Center",
   "after_dependencies": [
+    "mqtt",
     "zha"
   ],
   "codeowners": [
