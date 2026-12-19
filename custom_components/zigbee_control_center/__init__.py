@@ -427,6 +427,108 @@ async def websocket_anomalies(hass,connection,msg):
         connection.send_error(msg["id"],"anomaly_error",str(exc))
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/zigbee2mqtt/inventory"})
+@websocket_api.async_response
+async def websocket_zigbee2mqtt_inventory(hass, connection, msg):
+    """Expose normalized MQTT inventory only, without broker credentials or writes."""
+    domain_data = hass.data.get(DOMAIN, {})
+    runtime = domain_data.get("z2m_transport")
+    result = runtime.snapshot() if runtime else {
+        "source": "zigbee2mqtt", "read_only": True, "detected": False,
+        "mqtt_connected": False, "inventory_received": False, "inventory_valid": False,
+        "bridge_state": "unknown", "devices": [],
+    }
+    result["setup_error"] = domain_data.get("z2m_setup_error")
+    result["mqtt_configured"] = bool(hass.config_entries.async_entries("mqtt"))
+    result["zha_configured"] = bool(hass.config_entries.async_entries("zha"))
+    result["zha_loaded"] = "zha" in hass.config.components
+    connection.send_result(msg["id"], result)
+
+
+async def _async_start_zigbee2mqtt(hass, entry, domain_data):
+    """Attach the optional MQTT transport without imposing MQTT on ZHA users."""
+    from .zigbee2mqtt_adapter import Zigbee2MqttSubscriptions
+
+    async def subscribe(topic, receive):
+        from homeassistant.components import mqtt
+        from homeassistant.core import callback
+
+        @callback
+        def message_received(message):
+            receive(message.topic, message.payload, message.retain)
+
+        return await mqtt.async_subscribe(hass, topic, message_received, qos=0, encoding=None)
+
+    domain_data["z2m_setup_error"] = None
+    try:
+        runtime = Zigbee2MqttSubscriptions(
+            subscribe, entry.options.get("zigbee2mqtt_base_topic", "zigbee2mqtt")
+        )
+    except ValueError:
+        domain_data["z2m_setup_error"] = "invalid_base_topic"
+        return
+    domain_data["z2m_transport"] = runtime
+    lock = asyncio.Lock()
+
+    async def tick(_now=None):
+        if lock.locked() or domain_data.get("z2m_transport") is not runtime:
+            return
+        async with lock:
+            if "mqtt" not in hass.config.components:
+                runtime.set_connected(False)
+                domain_data["z2m_setup_error"] = None
+                return
+            try:
+                from homeassistant.components import mqtt
+                from homeassistant.components.mqtt.const import MQTT_CONNECTION_STATE
+                from homeassistant.core import callback
+                from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+                ready = await mqtt.async_wait_for_mqtt_client(hass)
+                if domain_data.get("z2m_transport") is not runtime:
+                    return
+                if not ready:
+                    runtime.set_connected(False)
+                    domain_data["z2m_setup_error"] = "mqtt_not_ready"
+                    return
+                if "z2m_connection_unsub" not in domain_data:
+                    @callback
+                    def connection_changed(connected):
+                        if domain_data.get("z2m_transport") is runtime:
+                            runtime.set_connected(bool(connected))
+                    domain_data["z2m_connection_unsub"] = async_dispatcher_connect(
+                        hass, MQTT_CONNECTION_STATE, connection_changed
+                    )
+                runtime.set_connected(bool(mqtt.is_connected(hass)))
+                domain_data["z2m_setup_error"] = None
+            except Exception:
+                runtime.set_connected(False)
+                if domain_data.get("z2m_transport") is runtime:
+                    domain_data["z2m_setup_error"] = "mqtt_unavailable"
+
+    # Subscribe after HA has initialized its optional MQTT integration. The retry
+    # timer also covers a broker/integration added later and partial registrations.
+    entry.async_on_unload(async_track_time_interval(hass, tick, timedelta(seconds=30)))
+    entry.async_create_background_task(hass, tick(), "ZCC optional MQTT discovery")
+
+
+async def _async_stop_zigbee2mqtt(domain_data):
+    runtime = domain_data.pop("z2m_transport", None)
+    unsubscribe = domain_data.pop("z2m_connection_unsub", None)
+    try:
+        if unsubscribe:
+            unsubscribe()
+    except Exception:
+        logging.getLogger(__name__).warning("Unable to remove MQTT connection listener")
+    try:
+        if runtime:
+            await runtime.close()
+    except Exception:
+        logging.getLogger(__name__).warning("Unable to fully close MQTT subscriptions")
+    domain_data.pop("z2m_setup_error", None)
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Register the panel and initialize independent persistent history."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -453,6 +555,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         logging.getLogger(__name__).warning("Scansione automatica non avviata: %s", exc)
 
     if not domain_data.get("websocket_registered"):
+        websocket_api.async_register_command(hass, websocket_zigbee2mqtt_inventory)
         websocket_api.async_register_command(hass, websocket_anomalies)
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
@@ -494,10 +597,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         require_admin=True,
         config={},
     )
+    # The optional MQTT runtime must not block existing ZHA functionality.
+    try:
+        await _async_start_zigbee2mqtt(hass, entry, domain_data)
+    except Exception:
+        await _async_stop_zigbee2mqtt(domain_data)
+        domain_data["z2m_setup_error"] = "mqtt_setup_failed"
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    await _async_stop_zigbee2mqtt(hass.data[DOMAIN])
     await hass.data[DOMAIN]["anomaly_monitor"].close()
     await hass.data[DOMAIN]["scan_manager"].close()
     frontend.async_remove_panel(hass, PANEL_PATH)
