@@ -242,7 +242,7 @@ const batchContext=vm.createContext({
   radio:new Map(),
   readClusterAttribute:async(_hass,ieee,endpoint)=>batchContext.radio.get(ieee+'|'+endpoint),
 });
-vm.runInContext('this.BatchHost=class { tr(it,en){return it;} requestUpdate(){} '+panel.slice(startBatch,endBatch)+' };',batchContext);
+vm.runInContext('this.BatchHost=class { tr(it,en){return it;} requestUpdate(){} async loadConfigurationHistory(){this.historyLoads=(this.historyLoads||0)+1;} '+panel.slice(startBatch,endBatch)+' };',batchContext);
 const batchHost=new batchContext.BatchHost();
 batchHost.admin=true;batchHost._configBusy=false;batchHost._hass={callWS:async payload=>{
   batchContext.writes=(batchContext.writes||[]).concat([payload]);
@@ -272,6 +272,9 @@ await batchHost.applySmartZclBatch();
 assert.equal(batchContext.writes.length,0);
 assert.equal(batchContext.backup,undefined);
 assert.match(batchHost.notice,/Anteprima non più valida/);
+assert.equal(batchHost._smartBatch.rows[1].value,null);
+assert.equal(batchHost._smartBatch.selected.has(batchHost._smartBatch.rows[1].key),false);
+assert.equal(batchHost.historyLoads,undefined);
 console.log('PASS: ZCL batch refuses stale preview before creating backup or writing');
 
 batchContext.radio.set(batchDevices[0].id+'|2',1);
@@ -285,6 +288,7 @@ assert.equal(batchContext.backup.schema,'zcc-smart-zcl-configuration');
 assert.equal(batchContext.backup.entries.length,3);
 assert.match(batchContext.backupName,/pre-batch-backup/);
 assert.equal(batchContext.writes.length,3);
+assert.equal(batchHost.historyLoads,1);
 assert.ok(batchContext.writes.every(w=>w.smart_switch===true&&w.expected_before!==undefined&&w.confirm===true));
 assert.ok(batchHost._smartBatch.outcomes.every(r=>r.status==='radio_verified'));
 assert.ok(batchHost._smartBatch.rows.filter(r=>batchHost._smartBatch.selected.has(r.key)).every(r=>r.value==='Momentary'));
@@ -299,5 +303,89 @@ await batchHost.applySmartZclBatch();
 assert.equal(batchContext.writes.length,1);
 assert.equal(batchHost._smartBatch.outcomes[0].status,'failed');
 assert.equal(batchHost._smartBatch.outcomes.length,1);
+assert.equal(batchHost.historyLoads,2);
+assert.equal(batchHost._smartBatch.rows[0].before,null);
+assert.equal(batchHost._smartBatch.selected.has(batchHost._smartBatch.rows[0].key),false);
 batchContext.replyStatus=null;
 console.log('PASS: ZCL batch stops at first unconfirmed write and does not continue');
+
+async function resetBatch(){
+  batchContext.confirmPrompt=async()=>true;
+  batchContext.readClusterAttribute=async(_hass,ieee,endpoint)=>batchContext.radio.get(ieee+'|'+endpoint);
+  for(const key of batchContext.radio.keys())batchContext.radio.set(key,2);
+  await batchHost.inspectSmartZclBatch(batchDevices);
+  batchHost._smartBatch.mode='Toggle';
+  batchContext.writes=[];batchContext.backup=undefined;
+}
+const selectAllBatch=()=>{batchHost._smartBatch.selected=new Set(batchHost._smartBatch.rows.filter(r=>!r.error).map(r=>r.key));};
+await resetBatch();
+await batchHost.applySmartZclBatch();
+assert.equal(batchContext.writes.length,0);
+assert.equal(batchContext.backup,undefined);
+selectAllBatch();batchHost._smartBatch.mode='Momentary';
+await batchHost.applySmartZclBatch();
+assert.equal(batchContext.writes.length,0);
+assert.equal(batchContext.backup,undefined);
+console.log('PASS: ZCL batch never writes without explicit changed selection');
+
+await resetBatch();selectAllBatch();
+batchContext.confirmPrompt=async()=>false;
+await batchHost.applySmartZclBatch();
+assert.equal(batchContext.backup,undefined);
+assert.equal(batchContext.writes.length,0);
+assert.equal(batchHost._smartBatch.outcomes[0].status,'cancelled_before_write');
+await resetBatch();selectAllBatch();
+let confirms=0;
+batchContext.confirmPrompt=async()=>++confirms===1;
+await batchHost.applySmartZclBatch();
+assert.ok(batchContext.backup);
+assert.equal(batchContext.writes.length,0);
+assert.equal(batchHost._smartBatch.outcomes[0].status,'cancelled_before_write');
+console.log('PASS: declining either confirmation prevents writes');
+
+await resetBatch();selectAllBatch();
+let reads=0;
+batchContext.readClusterAttribute=async(_hass,ieee,endpoint)=>{
+  if(++reads===1)batchHost._smartBatch.cancelRequested=true;
+  return batchContext.radio.get(ieee+'|'+endpoint);
+};
+await batchHost.applySmartZclBatch();
+assert.equal(batchContext.backup,undefined);
+assert.equal(batchContext.writes.length,0);
+assert.equal(batchHost._smartBatch.outcomes[0].status,'cancelled_before_write');
+await resetBatch();selectAllBatch();reads=0;
+batchContext.readClusterAttribute=async(_hass,ieee,endpoint)=>{
+  if(++reads===4)batchHost._smartBatch.cancelRequested=true;
+  return batchContext.radio.get(ieee+'|'+endpoint);
+};
+await batchHost.applySmartZclBatch();
+assert.ok(batchContext.backup);
+assert.equal(batchContext.writes.length,0);
+assert.equal(batchHost._smartBatch.outcomes[0].status,'cancelled_before_write');
+console.log('PASS: cancellation during preflight or per-endpoint pre-read prevents radio writes');
+
+await resetBatch();selectAllBatch();reads=0;
+batchContext.readClusterAttribute=async(_hass,ieee,endpoint)=>{
+  if(++reads===5)batchHost._smartBatch.cancelRequested=true;
+  return batchContext.radio.get(ieee+'|'+endpoint);
+};
+await batchHost.applySmartZclBatch();
+assert.equal(batchContext.writes.length,1);
+assert.equal(batchHost._smartBatch.outcomes[0].status,'radio_verified');
+assert.equal(batchHost._smartBatch.outcomes[1].status,'cancelled_before_write');
+assert.equal(batchHost.historyLoads,3);
+console.log('PASS: cancellation in flight verifies current write and stops before next endpoint');
+
+await resetBatch();selectAllBatch();reads=0;
+batchContext.readClusterAttribute=async(_hass,ieee,endpoint)=>{
+  if(++reads===5)return 2;
+  return batchContext.radio.get(ieee+'|'+endpoint);
+};
+await batchHost.applySmartZclBatch();
+assert.equal(batchContext.writes.length,1);
+assert.equal(batchHost._smartBatch.outcomes[0].status,'failed');
+assert.match(batchHost._smartBatch.outcomes[0].error,/Rilettura radio finale/);
+assert.equal(batchHost._smartBatch.rows[0].value,null);
+assert.equal(batchHost.historyLoads,4);
+assert.equal(batchHost._configBusy,false);
+console.log('PASS: final readback mismatch invalidates endpoint and refreshes journal');
