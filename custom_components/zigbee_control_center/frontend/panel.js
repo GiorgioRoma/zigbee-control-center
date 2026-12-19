@@ -734,7 +734,7 @@ class ZCCPanel extends LitElement {
    }
    return rows;
  }
- async smartRadioRestorePreview(backup,devices) {
+ smartRadioRestoreRows(backup,devices) {
    if(!backup||backup.schema!=='zcc-smart-zcl-configuration'||backup.version!==1||!Array.isArray(backup.entries)||backup.entries.length>10000)throw new Error(this.tr('Formato backup ZCL non supportato','Unsupported ZCL backup format'));
    const seen=new Set(),known=new Map(devices.map(d=>[d.id,d])),rows=[];
    for(const e of backup.entries){
@@ -743,20 +743,31 @@ class ZCCPanel extends LitElement {
      if(seen.has(key))throw new Error(this.tr('Voci duplicate nel backup','Duplicate backup entries'));
      seen.add(key);
      const d=known.get(e.device);
-     rows.push({entry:e,device:d?.name||e.device,current:null,valid:false,changed:false,compatible:Boolean(d&&d.status==='online'&&d.manufacturer===e.manufacturer&&d.model===e.model)});
+     const reason=!d?this.tr('Dispositivo non presente','Device not found'):d.manufacturer!==e.manufacturer||d.model!==e.model?this.tr('Produttore o modello differente','Manufacturer or model differs'):d.status!=='online'?this.tr('Dispositivo non online','Device is not online'):null;
+     rows.push({entry:e,device:d?.name||e.device,current:null,valid:false,changed:false,compatible:!reason,reason});
    }
-   for(const row of rows.filter(r=>r.compatible)){
-     const e=row.entry;
-     try{
-       const attrs=await fetchClusterAttributes(this._hass,e.device,e.endpoint,e.cluster,e.cluster_type);
-       if(!attrs.some(a=>a.id===e.attribute&&a.name==='external_switch_type'))continue;
-       const raw=await readClusterAttribute(this._hass,e.device,e.endpoint,e.cluster,e.cluster_type,e.attribute);
-       const modes=['Toggle','State','Momentary'];
-       const value=typeof raw==='number'&&Number.isInteger(raw)?raw:modes.findIndex(m=>raw===m||raw==='ExternalSwitchType.'+m);
-       if(!Number.isInteger(value)||value<0||value>2)continue;
-       row.current=value;row.valid=true;row.changed=value!==e.value;
-     }catch(e){row.valid=false;}
-   }
+   return rows;
+ }
+ async inspectSmartRadioRestoreRow(row,clusterCache=new Map()) {
+   if(!row?.compatible)return row;
+   const e=row.entry;
+   try{
+     if(!clusterCache.has(e.device))clusterCache.set(e.device,await fetchDeviceClusters(this._hass,e.device));
+     const clusters=clusterCache.get(e.device);
+     if(!clusters.some(c=>c.id===e.cluster&&c.type===e.cluster_type&&c.endpoint_id===e.endpoint))throw new Error(this.tr('Endpoint o cluster server non presente','Endpoint or server cluster not found'));
+     const attrs=await fetchClusterAttributes(this._hass,e.device,e.endpoint,e.cluster,e.cluster_type);
+     if(!attrs.some(a=>a.id===e.attribute&&a.name==='external_switch_type'))throw new Error(this.tr('Attributo ZCL non riconosciuto','ZCL attribute not recognized'));
+     const raw=await readClusterAttribute(this._hass,e.device,e.endpoint,e.cluster,e.cluster_type,e.attribute);
+     const modes=['Toggle','State','Momentary'];
+     const value=typeof raw==='number'&&Number.isInteger(raw)?raw:modes.findIndex(m=>raw===m||raw==='ExternalSwitchType.'+m);
+     if(!Number.isInteger(value)||value<0||value>2)throw new Error(this.tr('Valore radio non riconosciuto','Unrecognized radio value'));
+     row.current=value;row.valid=true;row.changed=value!==e.value;row.reason=null;
+   }catch(err){row.current=null;row.valid=false;row.changed=false;row.reason=String(err.message||err);}
+   return row;
+ }
+ async smartRadioRestorePreview(backup,devices) {
+   const rows=this.smartRadioRestoreRows(backup,devices),clusterCache=new Map();
+   for(const row of rows.filter(r=>r.compatible))await this.inspectSmartRadioRestoreRow(row,clusterCache);
    return rows;
  }
  async importConfigurationBackup(file,data) {
@@ -772,9 +783,13 @@ class ZCCPanel extends LitElement {
  }
  async restoreSmartRadioBackupEntry(row) {
    if(!this.admin||this._configBusy||!row?.changed||!row?.valid||this._restoreBackup?.schema!=='zcc-smart-zcl-configuration')return;
-   const backup=this._restoreBackup,e=row.entry;
+   const backup=this._restoreBackup,e={...row.entry};
+   let writeAttempted=false;
    const matches=r=>r.entry.device===e.device&&r.entry.endpoint===e.endpoint&&r.entry.cluster===e.cluster&&r.entry.cluster_type===e.cluster_type&&r.entry.attribute===e.attribute;
-   const fresh=async()=> (await this.smartRadioRestorePreview(backup,this.data.devices)).find(matches);
+   const fresh=async()=>{
+     const candidate=this.smartRadioRestoreRows(backup,this.data.devices).find(matches);
+     return candidate?await this.inspectSmartRadioRestoreRow(candidate):null;
+   };
    const stillValid=r=>Boolean(r?.valid&&r.changed&&r.current===row.current&&r.entry.value===e.value);
    this._configBusy=true;this._restoreError='';this.requestUpdate();
    try{
@@ -788,17 +803,24 @@ class ZCCPanel extends LitElement {
      const safeId=String(e.device).replace(/[^a-zA-Z0-9_-]/g,'_');
      downloadReport(preventive,'zigbee-pre-restore-'+safeId+'-ep'+e.endpoint+'.json');
      if(!await confirmPrompt(this,this.tr('Il download del backup preventivo è stato avviato. Verifica che il file JSON sia stato scaricato; solo dopo potrà iniziare la scrittura radio. Procedere?','The preventive backup download has been started. Verify that the JSON file was downloaded; only then will the radio write begin. Continue?')))return;
+     if(!this.admin||this._restoreBackup!==backup)throw new Error(this.tr('Anteprima non più valida','Preview is no longer valid'));
+     current=await fresh();
+     if(!stillValid(current)||!this.admin||this._restoreBackup!==backup)throw new Error(this.tr('Valore radio cambiato: aggiorna l’anteprima','Radio value changed: refresh preview'));
+     writeAttempted=true;
      const reply=await this._hass.callWS({type:'zigbee_control_center/configuration_attribute',ieee:e.device,endpoint_id:e.endpoint,cluster_id:e.cluster,cluster_type:e.cluster_type,attribute_id:e.attribute,value:e.value,expected_before:current.current,smart_switch:true,confirm:true});
      if(reply?.status!=='radio_verified'||reply.after!==e.value)throw new Error(this.tr('Scrittura non confermata dalla rilettura radio del backend','Write was not confirmed by the backend radio readback'));
      const raw=await readClusterAttribute(this._hass,e.device,e.endpoint,e.cluster,e.cluster_type,e.attribute);
      const modes=['Toggle','State','Momentary'];
      const verified=typeof raw==='number'&&Number.isInteger(raw)?raw:modes.findIndex(m=>raw===m||raw==='ExternalSwitchType.'+m);
      if(verified!==e.value)throw new Error(this.tr('La verifica radio successiva non coincide con il valore richiesto','The subsequent radio verification does not match the requested value'));
+     if(this._restoreBackup===backup)this._restoreRows=(this._restoreRows||[]).map(r=>matches(r)?{...r,current:e.value,valid:true,changed:false,reason:null}:r);
      this.notice=this.tr('Parametro ripristinato e verificato via radio. Backup preventivo scaricato.','Parameter restored and radio-verified. Preventive backup downloaded.');
-   }catch(err){this._restoreError=String(err.message||err);}
+   }catch(err){
+     this._restoreError=String(err.message||err);
+     if(this._restoreBackup===backup)this._restoreRows=(this._restoreRows||[]).map(r=>matches(r)?{...r,current:null,valid:false,changed:false,reason:this.tr('Aggiorna l’anteprima prima di riprovare','Refresh preview before retrying')}:r);
+   }
    finally{
-     try{if(this._restoreBackup===backup)this._restoreRows=await this.smartRadioRestorePreview(backup,this.data.devices);await this.loadConfigurationHistory();}
-     catch(err){this._restoreError=String(err.message||err);}
+     try{if(writeAttempted)await this.loadConfigurationHistory();}
      finally{this._configBusy=false;this.requestUpdate();}
    }
  }
@@ -824,14 +846,14 @@ class ZCCPanel extends LitElement {
    }
  }
  async refreshBackupPreview(){
-   if(!this._restoreBackup||this._configBusy)return;
+   if(!this.admin||!this._restoreBackup||this._configBusy)return;
    this._configBusy=true;this.requestUpdate();
    try{this._restoreRows=this._restoreBackup.schema==='zcc-smart-zcl-configuration'?await this.smartRadioRestorePreview(this._restoreBackup,this.data.devices):this.configurationRestorePreview(this._restoreBackup,this.data.devices);this._restoreError='';}
-   catch(e){this._restoreError=String(e.message||e);}
+   catch(e){this._restoreError=String(e.message||e);this._restoreRows=(this._restoreRows||[]).map(r=>({...r,current:null,valid:false,changed:false,reason:this.tr('Aggiorna l’anteprima','Refresh preview')}));}
    finally{this._configBusy=false;this.requestUpdate();}
  }
  configurationBackupView(data) {
-   return html`<cc-ha-card class="cc-card"><h2>${this.tr('Backup configurazioni','Configuration backup')}</h2><p class="cc-caption">${this.tr('Esporta separatamente i parametri nativi e gli attributi ZCL intelligenti supportati. I file sono privati; il reporting non è incluso.','Export native settings and supported smart ZCL attributes separately. Files are private; reporting is not included.')}</p><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.exportConfigurationBackup(data.devices)}>${this.tr('Esporta backup JSON','Export JSON backup')}</cc-ha-action><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.exportSmartRadioBackup(data.devices)}>${this.tr('Esporta backup ZCL intelligente','Export smart ZCL backup')}</cc-ha-action><p class="cc-caption">${this.tr('Il backup ZCL supporta l’importazione in sola anteprima per i modelli autorizzati.','ZCL backup supports read-only import preview for supported models.')}</p><div class="z-actions"><label>${this.tr('Importa backup per anteprima','Import backup for preview')} <input type="file" accept=".json,application/json" ?disabled=${!this.admin||this._configBusy} @change=${ev=>{const file=ev.target.files?.[0];ev.target.value='';this.importConfigurationBackup(file,data);}}></label></div>${this._restoreError?html`<p class="bad">${this._restoreError}</p>`:nothing}${this._restoreBackup?html`<p>${this.tr('Parametri da ripristinare','Settings to restore')}: ${this._restoreRows.filter(r=>r.changed).length} · ${this.tr('Non compatibili','Incompatible')}: ${this._restoreRows.filter(r=>!r.valid).length}</p><p class="cc-caption">${this.tr('Per il backup ZCL è disponibile solo l’anteprima; per i parametri nativi seleziona un valore differente.','ZCL backups are preview-only; select a different native setting to restore.')}</p><cc-ha-action ?disabled=${this._configBusy} @click=${()=>this.refreshBackupPreview()}>${this.tr('Aggiorna anteprima','Refresh preview')}</cc-ha-action>${this._restoreRows.map(r=>html`<div class="z-setting"><div><strong>${r.device}</strong><p>${r.entry.entity_id??('ZCL '+r.entry.endpoint+' / 0xD030')}</p></div><span>${r.current??'—'} → ${r.entry.value} · ${r.valid?(r.changed?this.tr('Differente','Different'):this.tr('Invariato','Unchanged')):this.tr('Non compatibile','Incompatible')}</span>${r.changed&&this._restoreBackup.schema==='zcc-native-configuration'?html`<cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.restoreBackupEntry(r)}>${this.tr('Ripristina','Restore')}</cc-ha-action>`:r.changed&&r.valid&&this._restoreBackup.schema==='zcc-smart-zcl-configuration'?html`<cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.restoreSmartRadioBackupEntry(r)}>${this.tr('Ripristina con backup','Restore with backup')}</cc-ha-action>`:nothing}</div>`) }`:nothing}</cc-ha-card>`;
+   return html`<cc-ha-card class="cc-card"><h2>${this.tr('Backup configurazioni','Configuration backup')}</h2><p class="cc-caption">${this.tr('Esporta separatamente i parametri nativi e gli attributi ZCL intelligenti supportati. I file sono privati; il reporting non è incluso.','Export native settings and supported smart ZCL attributes separately. Files are private; reporting is not included.')}</p><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.exportConfigurationBackup(data.devices)}>${this.tr('Esporta backup JSON','Export JSON backup')}</cc-ha-action><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.exportSmartRadioBackup(data.devices)}>${this.tr('Esporta backup ZCL intelligente','Export smart ZCL backup')}</cc-ha-action><p class="cc-caption">${this.tr('Il backup ZCL consente anteprima e ripristino selettivo dei parametri compatibili.','ZCL backups support preview and selective restore of compatible settings.')}</p><div class="z-actions"><label>${this.tr('Importa backup per anteprima','Import backup for preview')} <input type="file" accept=".json,application/json" ?disabled=${!this.admin||this._configBusy} @change=${ev=>{const file=ev.target.files?.[0];ev.target.value='';this.importConfigurationBackup(file,data);}}></label></div>${this._restoreError?html`<p class="bad">${this._restoreError}</p>`:nothing}${this._restoreBackup?html`<p>${this.tr('Parametri da ripristinare','Settings to restore')}: ${this._restoreRows.filter(r=>r.changed).length} · ${this.tr('Non compatibili','Incompatible')}: ${this._restoreRows.filter(r=>!r.valid).length}</p><p class="cc-caption">${this.tr('Per ripristinare un parametro ZCL differente viene richiesto un backup preventivo e una verifica radio.','Restoring a changed ZCL setting requires a preventive backup and radio verification.')}</p><cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.refreshBackupPreview()}>${this.tr('Aggiorna anteprima','Refresh preview')}</cc-ha-action>${this._restoreRows.map(r=>html`<div class="z-setting"><div><strong>${r.device}</strong><p>${r.entry.entity_id??('ZCL '+r.entry.endpoint+' / 0xD030')}</p></div><span>${r.current??'—'} → ${r.entry.value} · ${r.valid?(r.changed?this.tr('Differente','Different'):this.tr('Invariato','Unchanged')):(r.reason||this.tr('Non compatibile','Incompatible'))}</span>${r.changed&&this._restoreBackup.schema==='zcc-native-configuration'?html`<cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.restoreBackupEntry(r)}>${this.tr('Ripristina','Restore')}</cc-ha-action>`:r.changed&&r.valid&&this._restoreBackup.schema==='zcc-smart-zcl-configuration'?html`<cc-ha-action ?disabled=${!this.admin||this._configBusy} @click=${()=>this.restoreSmartRadioBackupEntry(r)}>${this.tr('Ripristina con backup','Restore with backup')}</cc-ha-action>`:nothing}</div>`) }`:nothing}</cc-ha-card>`;
  }
  configurationOverview(data) {
    const rows=data.devices.filter(d=>this.configurationEntities(d).length);
