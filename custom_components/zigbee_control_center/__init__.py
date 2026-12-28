@@ -45,6 +45,66 @@ async def websocket_providers(hass, connection, msg):
     connection.send_result(msg["id"], result)
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/z2m/networks/get"})
+@websocket_api.async_response
+async def websocket_z2m_networks_get(hass, connection, msg):
+    data = hass.data.get(DOMAIN, {})
+    if not data.get("z2m_manager"):
+        connection.send_error(msg["id"], "not_ready", "Z2M manager not ready")
+        return
+    try:
+        networks = await data["z2m_store"].load()
+    except Exception:
+        connection.send_error(msg["id"], "storage_error", "Unable to load network configuration")
+        return
+    connection.send_result(msg["id"], {
+        "networks": [{"network_id": n.network_id, "base_topic": n.base_topic} for n in networks],
+        "status": data["z2m_manager"].snapshots(),
+        "startup_error": data.get("z2m_startup_error"),
+    })
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/z2m/networks/save",
+    probatio.Required("networks"): list,
+})
+@websocket_api.async_response
+async def websocket_z2m_networks_save(hass, connection, msg):
+    data = hass.data.get(DOMAIN, {})
+    manager = data.get("z2m_manager")
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Z2M manager not ready")
+        return
+    if msg["networks"] and not hass.config_entries.async_entries("mqtt"):
+        connection.send_error(msg["id"], "mqtt_not_configured", "MQTT integration required")
+        return
+    try:
+        snapshots = await manager.replace(msg["networks"], data["z2m_store"])
+    except ValueError:
+        connection.send_error(msg["id"], "invalid_configuration", "Invalid network configuration")
+        return
+    except Exception:
+        connection.send_error(msg["id"], "update_failed", "Unable to update network configuration")
+        return
+    data["z2m_startup_error"] = None
+    connection.send_result(msg["id"], {"status": snapshots})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/z2m/networks/status"})
+@websocket_api.async_response
+async def websocket_z2m_networks_status(hass, connection, msg):
+    data = hass.data.get(DOMAIN, {})
+    manager = data.get("z2m_manager")
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Z2M manager not ready")
+        return
+    connection.send_result(msg["id"], {"status": manager.snapshots(),
+                                      "startup_error": data.get("z2m_startup_error")})
+
+
 def _history_store(hass: HomeAssistant) -> ZigbeeHistoryStore:
     return hass.data[DOMAIN]["history_store"]
 
@@ -456,6 +516,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if not domain_data.get("websocket_registered"):
         websocket_api.async_register_command(hass, websocket_providers)
+        websocket_api.async_register_command(hass, websocket_z2m_networks_get)
+        websocket_api.async_register_command(hass, websocket_z2m_networks_save)
+        websocket_api.async_register_command(hass, websocket_z2m_networks_status)
         websocket_api.async_register_command(hass, websocket_anomalies)
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
