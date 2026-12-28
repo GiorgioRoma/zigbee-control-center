@@ -15,6 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.exceptions import ConfigEntryNotReady
 
+from .providers import discover_providers
 from .scan_manager import ScanManager
 from .anomaly_monitor import AnomalyMonitor
 from datetime import timedelta
@@ -27,6 +28,14 @@ PANEL_PATH = "zigbee-control-center-native"
 LEGACY_PANEL_PATH = "zigbee-control-center"
 ASSET_PREFIX = "/zcc-assets-v100"
 LEGACY_HISTORY_ENTITY = "sensor.zigbee_monitor_inventory"
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/providers"})
+@websocket_api.async_response
+async def websocket_providers(hass, connection, msg):
+    """Expose prerequisite status without probing or changing radio networks."""
+    connection.send_result(msg["id"], discover_providers(hass.config_entries))
 
 
 def _history_store(hass: HomeAssistant) -> ZigbeeHistoryStore:
@@ -439,6 +448,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         logging.getLogger(__name__).warning("Scansione automatica non avviata: %s", exc)
 
     if not domain_data.get("websocket_registered"):
+        websocket_api.async_register_command(hass, websocket_providers)
         websocket_api.async_register_command(hass, websocket_anomalies)
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
