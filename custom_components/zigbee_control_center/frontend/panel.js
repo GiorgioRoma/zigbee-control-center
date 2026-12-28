@@ -596,14 +596,26 @@ class ZCCPanel extends LitElement {
   }
 
   z2mInventoryView() {
+    const networks=this._z2mInventory||[];
+    const selected=networks.some(n=>n.network_id===this._z2mNetworkFilter)?this._z2mNetworkFilter:'';
+    const query=(this._z2mSearch||'').trim().toLowerCase();
+    const filtered=networks.filter(n=>!selected||n.network_id===selected);
+    const matching=n=>(n.devices||[]).filter(d=>!query||[d.name,d.device_id,d.manufacturer,d.model,d.role].join(' ').toLowerCase().includes(query));
     return html`<cc-ha-card class="cc-card"><h2>Zigbee2MQTT</h2>
       <p class="cc-caption">${this.tr('Inventario separato per rete, in sola lettura. I dati possono essere memorizzati dal broker.','Read-only inventory separated by network. Data may be retained by the broker.')}</p>
       <cc-ha-action ?disabled=${!!this._z2mInventoryBusy} @click=${()=>this.z2mRefreshInventory()}>${this.tr('Leggi inventario MQTT','Read MQTT inventory')}</cc-ha-action>
       ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
-      ${(this._z2mInventory||[]).map(n=>html`<h3>${n.network_id}</h3>
+      <div class="z-actions">
+        <label>${this.tr('Rete MQTT','MQTT network')} <select .value=${selected} @change=${ev=>{this._z2mNetworkFilter=ev.target.value;this.requestUpdate();}}>
+          <option value="">${this.tr('Tutte le reti','All networks')}</option>
+          ${networks.map(n=>html`<option value=${n.network_id} ?selected=${selected===n.network_id}>${n.network_id}</option>`)}
+        </select></label>
+        <label>${this.tr('Cerca dispositivi MQTT','Search MQTT devices')} <input type="search" .value=${this._z2mSearch||''} @input=${ev=>{this._z2mSearch=ev.target.value;this.requestUpdate();}}></label>
+      </div>
+      ${filtered.map(n=>html`<h3>${n.network_id}</h3>
         <p>${this.tr('Stato riportato dal bridge','Reported bridge state')}: ${n.bridge_reported_state||'—'}</p>
         ${n.inventory_error?html`<p role="alert">${this.tr('Ultimo inventario non valido','Latest inventory invalid')}</p>`:nothing}
-        ${Array.isArray(n.devices)?html`<div class="z-alerts">${n.devices.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.name}</strong><small>${d.device_id}</small><small>${d.manufacturer||'—'} · ${d.model||'—'}</small><small>${d.role||'—'}</small>
+        ${Array.isArray(n.devices)?html`<div class="z-alerts">${matching(n).length===0?html`<p>${this.tr('Nessun dispositivo corrispondente','No matching devices')}</p>`:nothing}${matching(n).map(d=>html`<cc-ha-card class="cc-card"><strong>${d.name}</strong><small>${d.device_id}</small><small>${d.manufacturer||'—'} · ${d.model||'—'}</small><small>${d.role||'—'}</small>
           ${this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),Number.isFinite(d.battery)?d.battery+'%':null)}
           ${this.z2mTelemetryField(d,'link_quality','LQI',Number.isFinite(d.link_quality)?d.link_quality+' / 255':null)}
           ${this.z2mTelemetryField(d,'availability',this.tr('Disponibilità riportata','Reported availability'),d.availability==='online'?'Online':d.availability==='offline'?'Offline':null)}
