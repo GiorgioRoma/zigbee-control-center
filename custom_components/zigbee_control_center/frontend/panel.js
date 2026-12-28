@@ -606,6 +606,17 @@ class ZCCPanel extends LitElement {
       &&(!this._unifiedRole||d.role===this._unifiedRole)
       &&(!this._unifiedAvailability||(d.availability||'unknown')===this._unifiedAvailability)
       &&(!query||[d.name,d.device_id,d.manufacturer,d.model,d.role].join(' ').toLowerCase().includes(query)));
+    const sortFields=[['name',this.tr('Nome','Name')],['battery',this.tr('Batteria','Battery')],['link_quality','LQI'],['provider','Provider'],['network_id',this.tr('Rete','Network')],['availability',this.tr('Disponibilità riportata','Reported availability')]];
+    const field=sortFields.some(([key])=>key===this._unifiedSort)?this._unifiedSort:'name';
+    const direction=this._unifiedDescending?-1:1;
+    const collator=new Intl.Collator(this._hass?.language?.startsWith('it')?'it':'en',{numeric:true,sensitivity:'base'});
+    const value=d=>['battery','link_quality'].includes(field)?(Number.isFinite(d[field])?d[field]:null):(typeof d[field]==='string'&&d[field].trim()?d[field]:null);
+    rows.sort((a,b)=>{
+      const x=value(a),y=value(b);
+      if(x===null||y===null){if(x!==y)return x===null?1:-1;}
+      else {const order=typeof x==='number'?x-y:collator.compare(x,y);if(order)return direction*order;}
+      return collator.compare(a.name,b.name)||collator.compare(a.key,b.key)||(a.key<b.key?-1:a.key>b.key?1:0);
+    });
     const select=(label,value,choices,change)=>html`<label>${label} <select aria-label=${label} .value=${value} @change=${ev=>{change(ev.target.value);this.requestUpdate();}}>${choices.map(([key,name])=>html`<option value=${key} ?selected=${key===value}>${name}</option>`)}</select></label>`;
     const any=this.tr('Tutti','All');
     return html`<cc-ha-card class="cc-card">
@@ -619,6 +630,8 @@ class ZCCPanel extends LitElement {
         ${select(this.tr('Rete inventario','Inventory network'),network,[['',any],...networks.map(([key,d])=>[key,(d.provider==='zha'?'ZHA':'Zigbee2MQTT')+' · '+d.network_id])],v=>this._unifiedNetwork=v)}
         ${select(this.tr('Ruolo','Role'),this._unifiedRole||'',[['',any],...['Coordinator','Router','EndDevice','Unknown'].map(r=>[r,r])],v=>this._unifiedRole=v)}
         ${select(this.tr('Disponibilità riportata','Reported availability'),this._unifiedAvailability||'',[['',any],...['online','offline','partial','unknown'].map(r=>[r,r])],v=>this._unifiedAvailability=v)}
+        ${select(this.tr('Ordina inventario','Sort inventory'),field,sortFields,v=>this._unifiedSort=v)}
+        <label><input type="checkbox" aria-label=${this.tr('Ordine decrescente inventario','Inventory descending')} .checked=${!!this._unifiedDescending} @change=${ev=>{this._unifiedDescending=ev.target.checked;this.requestUpdate();}}> ${this.tr('Decrescente','Descending')}</label>
         <label>${this.tr('Cerca inventario','Search inventory')} <input aria-label=${this.tr('Cerca inventario','Search inventory')} .value=${this._unifiedSearch||''} @input=${ev=>{this._unifiedSearch=ev.target.value;this.requestUpdate();}}></label>
       </div>
       <p>${this.tr('Dispositivi ricevuti','Received devices')}: ${all.length} · ${this.tr('Risultati','Results')}: ${rows.length}</p>
