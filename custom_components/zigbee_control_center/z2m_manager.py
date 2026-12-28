@@ -1,6 +1,7 @@
 """Manage independent read-only Zigbee2MQTT subscriptions."""
 import asyncio
 from .z2m_mqtt import Z2MSubscription
+from .z2m_config import parse_networks
 
 
 class Z2MManager:
@@ -32,3 +33,31 @@ class Z2MManager:
         async with self._lock:
             for network_id in list(self._networks):
                 self._networks.pop(network_id).close()
+
+    async def replace(self, raw, store):
+        """Stage subscriptions, persist, then replace the active configuration."""
+        configs = parse_networks(raw)
+        async with self._lock:
+            staged = {}
+            created = []
+            try:
+                for config in configs:
+                    old = self._networks.get(config.network_id)
+                    if old is not None and old.base_topic == config.base_topic:
+                        staged[config.network_id] = old
+                        continue
+                    adapter = Z2MSubscription(self.hass, config.network_id, config.base_topic)
+                    created.append(adapter)
+                    await adapter.start()
+                    staged[config.network_id] = adapter
+                await store.save(raw)
+            except BaseException:
+                for adapter in created:
+                    adapter.close()
+                raise
+            previous = self._networks
+            self._networks = staged
+            for key, adapter in previous.items():
+                if staged.get(key) is not adapter:
+                    adapter.close()
+            return self.snapshots()
