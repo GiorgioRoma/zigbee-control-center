@@ -4,7 +4,7 @@ from copy import deepcopy
 import time
 from homeassistant.components import mqtt
 from .z2m_inventory import normalize_inventory
-from .z2m_telemetry import normalize_telemetry
+from .z2m_telemetry import normalize_telemetry, telemetry_freshness
 
 
 class Z2MSubscription:
@@ -27,11 +27,15 @@ class Z2MSubscription:
         self._error = None
 
     def snapshot(self):
+        devices = deepcopy(self._devices)
+        now = time.time()
+        for device in devices or []:
+            device["telemetry_freshness"] = telemetry_freshness(device.get("telemetry_metadata", {}), now)
         return {
             "network_id": self.network_id,
             "subscribed": self._active,
             "bridge_reported_state": self._bridge_state,
-            "devices": deepcopy(self._devices),
+            "devices": devices,
             "inventory_error": self._error,
             # Retained MQTT messages do not prove live connectivity.
             "live_verified": False,
