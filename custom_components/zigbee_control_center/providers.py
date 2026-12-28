@@ -43,3 +43,17 @@ class ProviderCapabilities:
     configuration_write: bool = False
     reporting_write: bool = False
     ota: bool = False
+
+
+def discover_providers(config_entries):
+    """Report configured integrations without claiming network connectivity."""
+    zha = bool(config_entries.async_entries("zha"))
+    mqtt = bool(config_entries.async_entries("mqtt"))
+    return {
+        "zha": {"configured": zha, "network_verified": False},
+        "zigbee2mqtt": {
+            "mqtt_configured": mqtt,
+            "network_verified": False,
+            "supported": False,
+        },
+    }
