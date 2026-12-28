@@ -156,6 +156,40 @@ try{
  assert.ok(await page.getByText('ZHA · default',{exact:true}).count());
  assert.ok(await page.getByText('Zigbee2MQTT · demo',{exact:true}).count());
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Unified inventory horizontal overflow');
+ // Global filters must combine across providers, not collapse network identities.
+ const providerFilter=page.getByLabel('Inventory provider',{exact:true});
+ const networkFilter=page.getByLabel('Inventory network',{exact:true});
+ const searchInventory=page.getByLabel('Search inventory',{exact:true});
+ await providerFilter.selectOption('zigbee2mqtt');
+ await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
+ assert.equal(await page.getByText('Entrance light',{exact:true}).count(),0);
+ await networkFilter.selectOption(JSON.stringify(['zigbee2mqtt','demo']));
+ await searchInventory.fill('0x0011223344556677');
+ assert.equal(await page.getByText('MQTT demo sensor',{exact:true}).count(),1);
+ await searchInventory.fill('no-such-device');
+ await page.getByText('No matching inventory devices',{exact:true}).waitFor();
+ await searchInventory.fill('');
+ await providerFilter.selectOption('zha');
+ await page.getByText('Entrance light',{exact:true}).waitFor();
+ assert.equal(await networkFilter.inputValue(),'');
+ await page.getByLabel('Role',{exact:true}).selectOption('Router');
+ assert.equal(await page.getByText('Study plug',{exact:true}).count(),0);
+ await page.getByLabel('Role',{exact:true}).selectOption('');
+ await page.getByLabel('Reported availability',{exact:true}).selectOption('offline');
+ await page.getByText('Bedroom sensor',{exact:true}).waitFor();
+ assert.equal(await page.getByText('Entrance light',{exact:true}).count(),0);
+ await page.getByLabel('Reported availability',{exact:true}).selectOption('');
+ await providerFilter.selectOption('');
+ const order=async()=>page.evaluate(async tag=>{
+   const p=document.querySelector(tag);await p.updateComplete;
+   return Array.from(p.shadowRoot.querySelectorAll('strong'),el=>el.textContent.trim()).filter(n=>['MQTT demo sensor','Entrance light','Hallway light'].includes(n));
+ },tag);
+ await page.getByLabel('Sort inventory',{exact:true}).selectOption('battery');
+ assert.deepEqual(await order(),['MQTT demo sensor','Hallway light','Entrance light']);
+ await page.getByLabel('Inventory descending',{exact:true}).check();
+ assert.deepEqual(await order(),['Entrance light','Hallway light','MQTT demo sensor']);
+ await page.getByLabel('Inventory descending',{exact:true}).uncheck();
+ await page.getByLabel('Sort inventory',{exact:true}).selectOption('name');
  await page.screenshot({path:resolve(output,'unified-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  await page.evaluate(async tag=>{
    const p=document.querySelector(tag);
