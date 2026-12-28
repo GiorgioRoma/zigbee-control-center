@@ -36,8 +36,8 @@ try{
  let z2mNetworks=[{network_id:'demo',base_topic:'zigbee2mqtt'}];
  const z2mCalls=[];
  panel._testZ2mCalls=z2mCalls;
- const z2mResponse=()=>({networks:z2mNetworks.map(n=>({...n})),status:z2mNetworks.map(n=>({network_id:n.network_id,bridge_reported_state:'online',devices:[]}))});
- panel.hass={language:'en',user:{is_admin:true},config:{version:'2026.12.2'},states,areas:{},devices:{},entities:{},callWS:async msg=>msg.type==='zigbee_control_center/z2m/networks/get'?z2mResponse():msg.type==='zigbee_control_center/z2m/networks/save'?(z2mCalls.push(msg),z2mNetworks=msg.networks.map(n=>({...n})),z2mResponse()):msg.type.endsWith('/anomalies')?anomalies:msg.type.endsWith('/configuration_history')?journal:responses[msg.type]??{},callService:async()=>{}};
+ const z2mResponse=()=>({networks:z2mNetworks.map(n=>({...n})),status:z2mNetworks.map(n=>({network_id:n.network_id,bridge_reported_state:'online',devices:[{name:'MQTT demo sensor',device_id:'0x0011223344556677',battery:0,link_quality:182,availability:'online',telemetry_freshness:{battery:{status:'recent'},link_quality:{status:'stale'},availability:{status:'retained'}}}]}))});
+ panel.hass={language:'en',user:{is_admin:true},config:{version:'2026.12.2'},states,areas:{},devices:{},entities:{},callWS:async msg=>['zigbee_control_center/z2m/networks/get','zigbee_control_center/z2m/networks/status'].includes(msg.type)?z2mResponse():msg.type==='zigbee_control_center/z2m/networks/save'?(z2mCalls.push(msg),z2mNetworks=msg.networks.map(n=>({...n})),z2mResponse()):msg.type.endsWith('/anomalies')?anomalies:msg.type.endsWith('/configuration_history')?journal:responses[msg.type]??{},callService:async()=>{}};
  document.body.append(panel);
  if(n==='tasmota'){panel.data=devices;panel.backups=backups;panel.ota={rows:[]};panel.mqtt={active:true,total:42};}
  else{panel._zhaDevices=zdevices;panel._areas={first:'First floor',second:'Second floor'};panel._scanState=scan;}
@@ -68,10 +68,18 @@ try{
  await page.getByText('Save networks',{exact:true}).click();
  await page.waitForFunction(tag=>document.querySelector(tag)._testZ2mCalls.length===2&&!document.querySelector(tag)._z2mBusy,tag);
  assert.equal(await page.evaluate(tag=>document.querySelector(tag)._testZ2mCalls[1].networks.length,tag),1);
+ await page.evaluate(async tag=>{const p=document.querySelector(tag);p.section='z2m';p.requestUpdate();await p.updateComplete;},tag);
+ await page.getByText('Read MQTT inventory',{exact:true}).click();
+ await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
+ for(const label of ['0%','182 / 255','Recent','Stale','MQTT retained','Live connectivity not verified']){
+   assert.ok(await page.getByText(label,{exact:true}).count(), 'Missing Z2M label: '+label);
+ }
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Z2M horizontal overflow');
+ await page.screenshot({path:resolve(output,'z2m-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  await page.evaluate(async tag=>{const panel=document.querySelector(tag);panel.section='overview';panel.hass={...panel.hass,language:'it'};panel.requestUpdate();await panel.updateComplete;},tag);
  assert.match(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelector('main').innerText,tag),/Inventario e diagnostica/,'Italian locale was not preserved');
  assert.deepEqual(errors,[]);await page.close();
  }
  assert.deepEqual(translationErrors,[],'English localization failures');
- console.log('PASS all dashboard sections in English; Italian locale preserved; 16 screenshots');
+ console.log('PASS all dashboard sections in English; Italian locale preserved; 20 screenshots');
 }finally{await browser.close();server.close();}
