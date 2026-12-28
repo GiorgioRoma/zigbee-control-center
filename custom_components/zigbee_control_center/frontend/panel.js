@@ -639,9 +639,17 @@ class ZCCPanel extends LitElement {
       <div class="z-alerts">${rows.map(d=>html`<cc-ha-card class="cc-card">
         <strong>${d.name}</strong><small>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</small>
         <small>${d.device_id}</small><small>${d.manufacturer||'—'} · ${d.model||'—'} · ${d.role}</small>
-        <span>${this.tr('Batteria','Battery')}: ${d.battery===null?'—':d.battery+'%'}</span>
-        <span>LQI: ${d.link_quality===null?'—':d.link_quality+' / 255'}</span>
-        <span>${this.tr('Disponibilità riportata','Reported availability')}: ${d.availability||'—'}</span>
+        ${d.provider==='zigbee2mqtt'?html`
+          ${this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),d.battery===null?null:d.battery+'%')}
+          ${this.z2mTelemetryField(d,'link_quality','LQI',d.link_quality===null?null:d.link_quality+' / 255')}
+          ${this.z2mTelemetryField(d,'availability',this.tr('Disponibilità riportata','Reported availability'),d.availability)}
+        `:html`
+          <span>${this.tr('Batteria','Battery')}: ${d.battery===null?'—':d.battery+'%'}</span>
+          <span>LQI: ${d.link_quality===null?'—':d.link_quality+' / 255'}</span>
+          <span>${this.tr('Disponibilità riportata','Reported availability')}: ${d.availability||'—'}</span>
+          <small>${this.tr('Dati inventario ZHA; freschezza non classificata','ZHA inventory data; freshness not classified')}</small>
+        `}
+        <small>${this.tr('Connettività effettiva non verificata','Live connectivity not verified')}</small>
       </cc-ha-card>`)}</div>
     </cc-ha-card>`;
   }
