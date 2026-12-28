@@ -75,6 +75,28 @@ try{
    assert.ok(await page.getByText(label,{exact:true}).count(), 'Missing Z2M label: '+label);
  }
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Z2M horizontal overflow');
+ // Verify filters with a second network and distinct device identity.
+ await page.evaluate(async tag=>{
+   const p=document.querySelector(tag);
+   p._z2mInventory=[...p._z2mInventory,{network_id:'garage',devices:[
+     {name:'Garage contact',device_id:'0x0011223344556688',manufacturer:'Acme',model:'Door sensor',role:'EndDevice'}
+   ]}];
+   p.requestUpdate();await p.updateComplete;
+ },tag);
+ await page.getByLabel('MQTT network',{exact:true}).selectOption('garage');
+ await page.getByText('Garage contact',{exact:true}).waitFor();
+ assert.equal(await page.getByText('MQTT demo sensor',{exact:true}).count(),0);
+ await page.getByLabel('MQTT network',{exact:true}).selectOption('');
+ for(const query of ['ACME','Door sensor','0x0011223344556688','EndDevice']){
+   await page.getByLabel('Search MQTT devices',{exact:true}).fill(query);
+   await page.getByText('Garage contact',{exact:true}).waitFor();
+   assert.equal(await page.getByText('MQTT demo sensor',{exact:true}).count(),0);
+ }
+ await page.getByLabel('Search MQTT devices',{exact:true}).fill('not-found');
+ assert.equal(await page.getByText('Garage contact',{exact:true}).count(),0);
+ assert.ok(await page.getByText('No matching devices',{exact:true}).count());
+ await page.getByLabel('Search MQTT devices',{exact:true}).fill('');
+ await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
  // Exercise the real polling callback without waiting for a 30-second timer.
  await page.evaluate(async tag=>{
    const p=document.querySelector(tag);
