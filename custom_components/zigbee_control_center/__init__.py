@@ -272,6 +272,9 @@ async def websocket_read_reporting(hass, connection, msg):
 @websocket_api.async_response
 async def websocket_scan_configure(hass, connection, msg):
     try:
+        if msg["enabled"] and not hass.config_entries.async_entries("zha"):
+            connection.send_error(msg["id"], "scan_unavailable", "ZHA not configured")
+            return
         manager = hass.data[DOMAIN]["scan_manager"]
         entry = hass.data[DOMAIN]["entry"]
         await manager.configure(msg["enabled"], msg["minutes"])
@@ -509,7 +512,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await monitor.load()
     entry.async_on_unload(async_track_time_interval(hass,monitor.tick,timedelta(minutes=5)))
     try:
-        await manager.configure(entry.options.get("auto_scan", False), entry.options.get("scan_minutes", 60))
+        await manager.configure(bool(hass.config_entries.async_entries("zha")) and entry.options.get("auto_scan", False), entry.options.get("scan_minutes", 60))
     except Exception as exc:
         manager.schedule_error = str(exc)
         logging.getLogger(__name__).warning("Scansione automatica non avviata: %s", exc)
