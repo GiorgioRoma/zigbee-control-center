@@ -595,9 +595,24 @@ class ZCCPanel extends LitElement {
       <small>${labels[status] || labels.unknown}</small></div>`;
   }
 
+  openUnifiedInventory(provider='',network='',availability='') {
+    this._unifiedProvider=provider;
+    this._unifiedNetwork=network?JSON.stringify([provider,network]):'';
+    this._unifiedAvailability=availability;
+    this._unifiedRole='';this._unifiedSearch='';
+    this.navigate('unified');this.requestUpdate();
+  }
+
   multiproviderView(data) {
     const summary=summarizeUnifiedInventory(unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory));
     const t=summary.total;
+    const availabilityGroups=[['online',this.tr('Online riportati','Reported online'),'var(--cc-success)'],['offline',this.tr('Offline riportati','Reported offline'),'var(--cc-error)'],['partial',this.tr('Parziali','Partial'),'var(--cc-warning)'],['unknown',this.tr('Sconosciuti','Unknown'),'var(--cc-muted)']];
+    const distribution=(d,provider='',network='')=>html`
+      <div role="img" aria-label=${availabilityGroups.map(([key,label])=>label+': '+d[key]).join(', ')} style="display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--cc-border);margin:8px 0">
+        ${availabilityGroups.filter(([key])=>d[key]>0).map(([key,label,color])=>html`<span title=${label+': '+d[key]} style=${'width:'+100*d[key]/d.total+'%;background:'+color}></span>`)}
+      </div>
+      <div class="z-actions">${availabilityGroups.map(([key,label])=>html`<cc-ha-action ?disabled=${!d[key]} @click=${()=>this.openUnifiedInventory(provider,network,key)}>${label}: ${d[key]}</cc-ha-action>`)}</div>`;
+
     const stats=(d)=>html`<div class="z-actions">
       <span>${this.tr('Dispositivi ricevuti','Received devices')}: <b>${d.total}</b></span>
       <span>${this.tr('Online riportati','Reported online')}: <b>${d.online}</b></span>
@@ -615,14 +630,16 @@ class ZCCPanel extends LitElement {
       ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
       <p>${this.tr('Reti con dispositivi','Networks with devices')}: <b>${summary.networks.length}</b></p>
       ${stats(t)}
+      ${distribution(t)}
+      <cc-ha-action @click=${()=>this.openUnifiedInventory()}>${this.tr('Apri inventario completo','Open full inventory')}</cc-ha-action>
       <p>Coordinator: ${t.coordinator} · Router: ${t.router} · EndDevice: ${t.end_device} · ${this.tr('Ruolo sconosciuto','Unknown role')}: ${t.unknown_role}</p>
       <h3>${this.tr('Telemetria MQTT','MQTT telemetry')}</h3>
       <p>${this.tr('Dispositivi con dati obsoleti','Devices with stale data')}: ${t.mqtt_stale_devices} · Retained: ${t.mqtt_retained_devices} · ${this.tr('Sconosciuti','Unknown')}: ${t.mqtt_unknown_devices}</p>
       <p class="cc-caption">${this.tr('Le categorie possono sovrapporsi.','Categories may overlap.')}</p>
       <h3>Provider</h3>
-      <div class="z-alerts">${Object.entries(summary.providers).map(([provider,d])=>html`<cc-ha-card class="cc-card"><strong>${provider==='zha'?'ZHA':'Zigbee2MQTT'}</strong>${stats(d)}</cc-ha-card>`)}</div>
+      <div class="z-alerts">${Object.entries(summary.providers).map(([provider,d])=>html`<cc-ha-card class="cc-card"><strong>${provider==='zha'?'ZHA':'Zigbee2MQTT'}</strong>${stats(d)}${distribution(d,provider)}<cc-ha-action @click=${()=>this.openUnifiedInventory(provider)}>${this.tr('Apri dispositivi provider','Open provider devices')}</cc-ha-action></cc-ha-card>`)}</div>
       <h3>${this.tr('Reti con dispositivi','Networks with devices')}</h3>
-      <div class="z-alerts">${summary.networks.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</strong>${stats(d)}</cc-ha-card>`)}</div>
+      <div class="z-alerts">${summary.networks.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</strong>${stats(d)}${distribution(d,d.provider,d.network_id)}<cc-ha-action @click=${()=>this.openUnifiedInventory(d.provider,d.network_id)}>${this.tr('Apri dispositivi rete','Open network devices')}</cc-ha-action></cc-ha-card>`)}</div>
     </cc-ha-card>`;
   }
 
