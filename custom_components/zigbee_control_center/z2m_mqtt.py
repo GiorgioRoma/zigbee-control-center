@@ -1,8 +1,10 @@
 """Read-only Zigbee2MQTT subscriptions using Home Assistant MQTT."""
 import json
 from copy import deepcopy
+import time
 from homeassistant.components import mqtt
 from .z2m_inventory import normalize_inventory
+from .z2m_telemetry import normalize_telemetry
 
 
 class Z2MSubscription:
@@ -49,6 +51,10 @@ class Z2MSubscription:
                 self.hass, f"{self.base_topic}/bridge/state",
                 self._on_state, qos=0,
             ))
+            self._unsub.append(await mqtt.async_subscribe(
+                self.hass, f"{self.base_topic}/#",
+                self._on_telemetry, qos=0,
+            ))
         except BaseException:
             self.close()
             raise
@@ -57,10 +63,38 @@ class Z2MSubscription:
         if not self._active:
             return
         try:
-            self._devices = normalize_inventory(message.payload, self.network_id)
+            devices = normalize_inventory(message.payload, self.network_id)
+            self._devices = devices
             self._error = None
         except (ValueError, TypeError):
             self._error = "invalid_inventory"
+
+    async def _on_telemetry(self, message):
+        if not self._active or not self._devices:
+            return
+        prefix = self.base_topic + "/"
+        topic = getattr(message, "topic", "")
+        if not topic.startswith(prefix):
+            return
+        relative = topic[len(prefix):]
+        if relative == "bridge" or relative.startswith("bridge/"):
+            return
+        matches = [(device, availability) for device in self._devices
+                   for availability in (False, True)
+                   if relative == device["name"] + ("/availability" if availability else "")]
+        if len(matches) != 1:
+            return
+        device, availability = matches[0]
+        try:
+            fields = normalize_telemetry(message.payload, availability=availability)
+        except (ValueError, TypeError):
+            return
+        if fields:
+            device.update(fields)
+            metadata = device.setdefault("telemetry_metadata", {})
+            for field in fields:
+                metadata[field] = {"received_at": time.time(),
+                                   "retained": getattr(message, "retain", None)}
 
     async def _on_state(self, message):
         if not self._active:
