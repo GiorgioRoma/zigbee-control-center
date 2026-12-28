@@ -92,13 +92,18 @@ class ZCCPanel extends LitElement {
     super.connectedCallback();
     this._scanLoop=new VisiblePoll(()=>this.syncScan(),()=>this.scanActive?1000:10000);
     this._inventoryLoop=new VisiblePoll(async()=>{if(!this._hass)return true;await this.loadZhaDevices({silent:true});if(!this._historyLoaded)await this.loadHistory({silent:true});return !this._loadError;},()=>REFRESH_INTERVAL_MS);
-    this._scanLoop.start();this._inventoryLoop.start();
+    this._z2mLoop=new VisiblePoll(async()=>{
+      if(this.section!=='z2m'||!this.admin||!this._hass?.callWS)return true;
+      await this.z2mRefreshInventory();
+      return !this._z2mInventoryError;
+    },()=>30000);
+    this._scanLoop.start();this._inventoryLoop.start();this._z2mLoop.start();
     if(this._hass&&!document.hidden)this.loadHistory({silent:true});
   }
   disconnectedCallback() {
     finishPrompt(this,false);
     super.disconnectedCallback();
-    this._scanLoop?.stop();this._inventoryLoop?.stop();if(this._zclReconfigureTimer)clearTimeout(this._zclReconfigureTimer);this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;
+    this._scanLoop?.stop();this._inventoryLoop?.stop();this._z2mLoop?.stop();if(this._zclReconfigureTimer)clearTimeout(this._zclReconfigureTimer);this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;
     if (this._topologyTask) window.clearTimeout(this._topologyTask);
     this._topologyTask = null;
   }
@@ -118,7 +123,7 @@ class ZCCPanel extends LitElement {
           if(this._zhaAbsent) {
             this._zhaDevices=[]; this._loadError='';
             if(!wasAbsent || !['z2m','settings'].includes(this.section)) this.section='z2m';
-            await this.z2mRefreshInventory();
+            if(this.section==='z2m'&&!document.hidden)await this.z2mRefreshInventory();
             return;
           }
         }
@@ -573,6 +578,8 @@ class ZCCPanel extends LitElement {
     this._z2mInventoryBusy=true; this.requestUpdate();
     try {
       const result=await boundedRead(this._hass.callWS({type:'zigbee_control_center/z2m/networks/status'}));
+      if(!Array.isArray(result.status))throw Error('Invalid inventory response');
+      if(!this.isConnected)return;
       this._z2mInventory=result.status;
       this._z2mInventoryError=result.startup_error||'';
     } catch (_) {
@@ -697,7 +704,7 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     return html`<cc-table-v320 id="litInventory" .columns=${columns} .rows=${items} .totalCount=${totalCount??items.length} .sort=${key} .descending=${desc} .active=${this.selected} @cc-sort=${ev => { const k = ev.detail.key; this.tableDesc = this.tableSort === k ? !this.tableDesc : false; this.tableSort = k; }} @cc-open=${ev => { this.selected = ev.detail.id; this.detailTab = 'general'; }}></cc-table-v320>`;
   }
 
-  navigate(id) { if(this._zhaAbsent&&!['z2m','settings'].includes(id))return; this.section = id; if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
+  navigate(id) { if(this._zhaAbsent&&!['z2m','settings'].includes(id))return; this.section = id; if(id==='z2m'&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
   go(id) { if (!id) return; this.navigate('devices'); this.selected = id; this.detailTab = 'general'; }
   applyFilter(f) { this.navigate('devices'); this.roleFilter = f === 'router' ? 'Router' : ''; this.filter = ['all', 'router'].includes(f) ? '' : f; }
   async removeDevice(d) {
