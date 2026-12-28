@@ -37,7 +37,7 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
 
 
 const inventorySource=readFileSync(new URL('zcc-inventory.js',frontendDir),'utf8');
-const {unifiedInventory}=await import('data:text/javascript;base64,'+Buffer.from(inventorySource).toString('base64'));
+const {unifiedInventory,summarizeUnifiedInventory}=await import('data:text/javascript;base64,'+Buffer.from(inventorySource).toString('base64'));
 const ieee='0x0011223344556677';
 const zha=[{id:ieee,name:'ZHA sensor',battery:0,lqi:255,status:'partial'}];
 const mqtt=[{network_id:'home',devices:[{device_id:ieee,name:'MQTT sensor',battery:100,link_quality:0,availability:'online',telemetry_freshness:{battery:{status:'retained'}}}]},{network_id:'garage',devices:[{device_id:ieee,name:'Garage sensor',battery:101,link_quality:-1,availability:'invalid'}]}];
@@ -55,3 +55,39 @@ assert.equal(unifiedInventory([...zha,...zha],mqtt).length,3);
 assert.deepEqual(unifiedInventory(null,null),[]);
 assert.deepEqual(unifiedInventory([], [{network_id:'',devices:mqtt[0].devices}]),[]);
 console.log('PASS: unified inventory identity, zero values, missing data and provider separation');
+
+const summary=summarizeUnifiedInventory(rows);
+assert.equal(summary.total.total,3);
+assert.equal(summary.total.partial,1);
+assert.equal(summary.total.online,1);
+assert.equal(summary.total.unknown,1);
+assert.equal(summary.total.offline,0);
+assert.equal(summary.total.battery_known,2);
+assert.equal(summary.total.battery_low,1);
+assert.equal(summary.total.lqi_known,2);
+assert.equal(summary.total.lqi_low,1);
+assert.equal(summary.total.mqtt_retained_devices,1);
+assert.equal(summary.total.mqtt_unknown_devices,2);
+assert.equal(summary.providers.zha.total,1);
+assert.equal(summary.providers.zigbee2mqtt.total,2);
+assert.equal(summary.networks.length,3);
+const boundary=[
+ {provider:'zha',network_id:'home',role:'Coordinator',battery:20,link_quality:80,availability:'online'},
+ {provider:'zigbee2mqtt',network_id:'home',role:'Router',battery:21,link_quality:79,availability:'offline',telemetry_freshness:{battery:{status:'stale'},link_quality:{status:'retained'},availability:{status:'recent'}}},
+ {provider:'zigbee2mqtt',network_id:'home',role:'EndDevice',battery:null,link_quality:null}
+];
+const before=JSON.stringify(boundary);
+const bsum=summarizeUnifiedInventory(boundary);
+assert.equal(bsum.networks.length,2);
+assert.equal(bsum.total.battery_low,1);
+assert.equal(bsum.total.lqi_low,1);
+assert.equal(bsum.total.coordinator,1);
+assert.equal(bsum.total.router,1);
+assert.equal(bsum.total.end_device,1);
+assert.equal(bsum.total.mqtt_stale_devices,1);
+assert.equal(bsum.total.mqtt_retained_devices,1);
+assert.equal(bsum.total.mqtt_unknown_devices,1);
+assert.equal(JSON.stringify(boundary),before);
+assert.equal(summarizeUnifiedInventory(null).total.total,0);
+assert.deepEqual(summarizeUnifiedInventory([]).networks,[]);
+console.log('PASS: multiprovider summary, thresholds, unknown values and network isolation');
