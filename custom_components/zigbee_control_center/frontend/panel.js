@@ -110,6 +110,18 @@ class ZCCPanel extends LitElement {
     if (!silent) this.notice = 'Lettura inventario direttamente da ZHA…';
     this._loadPromise = (async () => {
       try {
+        let providers;
+        try { providers=await boundedRead(this._hass.callWS({type:'zigbee_control_center/providers'})); } catch (_) { /* Older backend: retain ZHA behavior. */ }
+        if (typeof providers?.zha?.configured==='boolean') {
+          const wasAbsent=this._zhaAbsent;
+          this._zhaAbsent=!providers.zha.configured;
+          if(this._zhaAbsent) {
+            this._zhaDevices=[]; this._loadError='';
+            if(!wasAbsent || !['z2m','settings'].includes(this.section)) this.section='z2m';
+            await this.z2mRefreshInventory();
+            return;
+          }
+        }
         const snapshot = await boundedRead(fetchZhaSnapshot(this._hass));
         await this.loadEntityRegistry();
         if(!this.isConnected)return;
@@ -171,7 +183,7 @@ class ZCCPanel extends LitElement {
 
   get scanActive() { return !!this._scanState?.active; }
   async syncScan() {
-    if (!this.admin || !this._hass?.callWS || this._syncing) return;
+    if (this._zhaAbsent || !this.admin || !this._hass?.callWS || this._syncing) return;
     this._syncing = true;
     const revision = this._scanRevision || 0;
     try {
@@ -612,7 +624,7 @@ class ZCCPanel extends LitElement {
     if (this.section === 'battery') rows.sort((a, b) => (a.battery ?? 101) - (b.battery ?? 101));
     const options = (values, selected) => fragments(values.map(([key, label]) => html`<option value="${e(key)}" ?selected=${Boolean(selected === key)}>${e(label)}</option>`));
     const disabled = !this.admin || this._busy;
-    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]];
+    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['z2m','settings'].includes(id));
     let body = '';
 
     if (this.section === 'overview') {
@@ -636,7 +648,8 @@ class ZCCPanel extends LitElement {
     }
     if (this.section === 'configuration') body = this.configurationOverview(data);
     if (this.section === 'z2m') body = this.z2mInventoryView();
-    if (this.section === 'settings') body = html`<cc-ha-card class="cc-card"><h2>Acquisizione ZHA</h2><div class="z-setting"><span>Fonte inventario, stato e diagnostica</span><strong class="ok">ZHA nativo</strong></div><div class="z-setting"><span>Aggiornamento dati mentre la dashboard è aperta</span><strong>Ogni 60 secondi</strong></div><div class="z-setting"><span>Scansione topologia radio</span><cc-ha-action id="scan-settings" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this.tr('Scansiona topologia','Scan topology')}</cc-ha-action>${this.scanControls(false)}</div><div class="z-setting"><span>Scansione automatica</span><strong>${this._scanState.auto_enabled ? 'Attiva' : 'Disattivata'} · ${this._scanState.interval_minutes || 60} min</strong><cc-ha-action id="scan-auto-config" ?disabled=${disabled}>${this.tr('Configura','Configure')}</cc-ha-action></div><div class="z-setting"><span>Ultimo aggiornamento inventario</span><strong>${e(fmt(data.updated))}</strong></div><p class="cc-caption">Le scansioni automatiche funzionano anche a dashboard chiusa. Lo storico acquisisce il LQI in cache al termine della scansione.</p><cc-ha-action @click=${()=>this.navigate("diagnostics")}>${this.tr('Diagnostica e registro scansioni','Diagnostics and scan log')}</cc-ha-action></cc-ha-card>${this.z2mSettings()}`;
+    if (this.section === 'settings' && this._zhaAbsent) body = this.z2mSettings();
+    if (this.section === 'settings' && !this._zhaAbsent) body = html`<cc-ha-card class="cc-card"><h2>Acquisizione ZHA</h2><div class="z-setting"><span>Fonte inventario, stato e diagnostica</span><strong class="ok">ZHA nativo</strong></div><div class="z-setting"><span>Aggiornamento dati mentre la dashboard è aperta</span><strong>Ogni 60 secondi</strong></div><div class="z-setting"><span>Scansione topologia radio</span><cc-ha-action id="scan-settings" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this.tr('Scansiona topologia','Scan topology')}</cc-ha-action>${this.scanControls(false)}</div><div class="z-setting"><span>Scansione automatica</span><strong>${this._scanState.auto_enabled ? 'Attiva' : 'Disattivata'} · ${this._scanState.interval_minutes || 60} min</strong><cc-ha-action id="scan-auto-config" ?disabled=${disabled}>${this.tr('Configura','Configure')}</cc-ha-action></div><div class="z-setting"><span>Ultimo aggiornamento inventario</span><strong>${e(fmt(data.updated))}</strong></div><p class="cc-caption">Le scansioni automatiche funzionano anche a dashboard chiusa. Lo storico acquisisce il LQI in cache al termine della scansione.</p><cc-ha-action @click=${()=>this.navigate("diagnostics")}>${this.tr('Diagnostica e registro scansioni','Diagnostics and scan log')}</cc-ha-action></cc-ha-card>${this.z2mSettings()}`;
     if (this.section === 'diagnostics') body = html`<cc-ha-action @click=${()=>this.navigate("settings")}>← Impostazioni</cc-ha-action>${this.diagnosticSummary()}${this.anomalyView()}${this.scanLog()}<cc-ha-action @click=${()=>this.downloadSupport()}>${this.tr('Scarica report di assistenza','Download support report')}</cc-ha-action><div class="z-groups">${group('Sorgente dati', [['Integrazione', 'ZHA'], ['API frontend ZHA', ZHA_API_COMPATIBILITY], ['Inventario', avail ? 'Disponibile' : 'Non disponibile']])}${group('Acquisizione', [['Dispositivi ZHA', ds.length], ['Ultimo aggiornamento', fmt(data.updated)], ['Completamento radio', 'Gestito dal backend']])}${group('Topologia', [['Nodi con vicini', ds.filter(d => d.neighbors.length).length], ['Collegamenti osservati', ds.reduce((n, d) => n + d.neighbors.length, 0)], ['Rotte attive', ds.reduce((n, d) => n + d.routes, 0)]])}${group('Archivio storico', [['Memorizzazione', 'Storage Home Assistant'], ['Campioni', this._historyMeta.sample_count ?? this._history.length], ['Conservazione', `${this._historyMeta.days_retained ?? 30} giorni`], ['Importazione legacy', this._historyMeta.legacy_import?.status || 'In attesa']])}</div>
 ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"error")}` : ''}`;
 
@@ -671,7 +684,7 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     return html`<cc-table-v320 id="litInventory" .columns=${columns} .rows=${items} .totalCount=${totalCount??items.length} .sort=${key} .descending=${desc} .active=${this.selected} @cc-sort=${ev => { const k = ev.detail.key; this.tableDesc = this.tableSort === k ? !this.tableDesc : false; this.tableSort = k; }} @cc-open=${ev => { this.selected = ev.detail.id; this.detailTab = 'general'; }}></cc-table-v320>`;
   }
 
-  navigate(id) { this.section = id; if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
+  navigate(id) { if(this._zhaAbsent&&!['z2m','settings'].includes(id))return; this.section = id; if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
   go(id) { if (!id) return; this.navigate('devices'); this.selected = id; this.detailTab = 'general'; }
   applyFilter(f) { this.navigate('devices'); this.roleFilter = f === 'router' ? 'Router' : ''; this.filter = ['all', 'router'].includes(f) ? '' : f; }
   async removeDevice(d) {
