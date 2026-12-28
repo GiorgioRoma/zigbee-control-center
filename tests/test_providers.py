@@ -12,6 +12,17 @@ spec.loader.exec_module(module)
 
 
 class ProviderTests(unittest.TestCase):
+    def test_discovery_does_not_claim_mqtt_network(self):
+        class Entries:
+            def async_entries(self, domain):
+                return [object()] if domain == "mqtt" else []
+
+        status = module.discover_providers(Entries())
+        self.assertFalse(status["zha"]["configured"])
+        self.assertTrue(status["zigbee2mqtt"]["mqtt_configured"])
+        self.assertFalse(status["zigbee2mqtt"]["network_verified"])
+        self.assertFalse(status["zigbee2mqtt"]["supported"])
+
     def test_identity_is_namespaced(self):
         zha = module.DeviceIdentity(module.Provider.ZHA, "one", "device")
         z2m = module.DeviceIdentity(module.Provider.ZIGBEE2MQTT, "one", "device")
