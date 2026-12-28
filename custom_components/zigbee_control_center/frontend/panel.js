@@ -617,12 +617,12 @@ class ZCCPanel extends LitElement {
       <cc-ha-action ?disabled=${!!this._z2mInventoryBusy} @click=${()=>this.z2mRefreshInventory()}>${this.tr('Leggi inventario MQTT','Read MQTT inventory')}</cc-ha-action>
       ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
       <div class="z-actions">
-        <label>${this.tr('Rete MQTT','MQTT network')} <select .value=${selected} @change=${ev=>{this._z2mNetworkFilter=ev.target.value;this.requestUpdate();}}>
+        <label>${this.tr('Rete MQTT','MQTT network')} <select aria-label=${this.tr('Rete MQTT','MQTT network')} .value=${selected} @change=${ev=>{this._z2mNetworkFilter=ev.target.value;this.requestUpdate();}}>
           <option value="">${this.tr('Tutte le reti','All networks')}</option>
           ${networks.map(n=>html`<option value=${n.network_id} ?selected=${selected===n.network_id}>${n.network_id}</option>`)}
         </select></label>
         <label>${this.tr('Cerca dispositivi MQTT','Search MQTT devices')} <input type="search" .value=${this._z2mSearch||''} @input=${ev=>{this._z2mSearch=ev.target.value;this.requestUpdate();}}></label>
-        <label>${this.tr('Ordina per','Sort by')} <select .value=${field} @change=${ev=>{this._z2mSort=ev.target.value;this.requestUpdate();}}>
+        <label>${this.tr('Ordina per','Sort by')} <select aria-label=${this.tr('Ordina per','Sort by')} .value=${field} @change=${ev=>{this._z2mSort=ev.target.value;this.requestUpdate();}}>
           ${sortFields.map(([key,label])=>html`<option value=${key} ?selected=${key===field}>${label}</option>`)}
         </select></label>
         <label><input type="checkbox" .checked=${!!this._z2mDescending} @change=${ev=>{this._z2mDescending=ev.target.checked;this.requestUpdate();}}> ${this.tr('Decrescente','Descending')}</label>
