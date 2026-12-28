@@ -35,3 +35,23 @@ assert.match(panel,/Reporting personalizzato non disponibile/);
 assert.doesNotMatch(panel,/Attributi<\/button>/);
 console.log('PASS: ZCL clusters use explicit expandable details and separated reporting controls');
 
+
+const inventorySource=readFileSync(new URL('zcc-inventory.js',frontendDir),'utf8');
+const {unifiedInventory}=await import('data:text/javascript;base64,'+Buffer.from(inventorySource).toString('base64'));
+const ieee='0x0011223344556677';
+const zha=[{id:ieee,name:'ZHA sensor',battery:0,lqi:255,status:'partial'}];
+const mqtt=[{network_id:'home',devices:[{device_id:ieee,name:'MQTT sensor',battery:100,link_quality:0,availability:'online',telemetry_freshness:{battery:{status:'retained'}}}]},{network_id:'garage',devices:[{device_id:ieee,name:'Garage sensor',battery:101,link_quality:-1,availability:'invalid'}]}];
+const original=JSON.stringify([zha,mqtt]);
+const rows=unifiedInventory(zha,mqtt);
+assert.equal(rows.length,3);
+assert.equal(new Set(rows.map(d=>d.key)).size,3);
+assert.deepEqual(rows.map(d=>d.battery),[0,100,null]);
+assert.deepEqual(rows.map(d=>d.link_quality),[255,0,null]);
+assert.deepEqual(rows.map(d=>d.availability),['partial','online',null]);
+assert.equal(rows[1].telemetry_freshness.battery.status,'retained');
+assert.ok(rows.every(d=>d.live_verified===false));
+assert.equal(JSON.stringify([zha,mqtt]),original);
+assert.equal(unifiedInventory([...zha,...zha],mqtt).length,3);
+assert.deepEqual(unifiedInventory(null,null),[]);
+assert.deepEqual(unifiedInventory([], [{network_id:'',devices:mqtt[0].devices}]),[]);
+console.log('PASS: unified inventory identity, zero values, missing data and provider separation');
