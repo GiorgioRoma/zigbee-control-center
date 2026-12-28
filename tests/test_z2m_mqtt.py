@@ -68,6 +68,29 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.adapter.snapshot()["live_verified"])
         self.adapter.close()
 
+    async def test_inventory_refresh_preserves_identity(self):
+        await self.adapter.start()
+        ieee = "0x0011223344556677"
+        async def inventory(name):
+            await self.adapter._on_devices(types.SimpleNamespace(
+                payload='[{"ieee_address":"'+ieee+'","friendly_name":"'+name+'"}]'))
+        await inventory("old")
+        await self.adapter._on_telemetry(types.SimpleNamespace(
+            topic="custom/z2m/old", payload='{"battery":42}', retain=False))
+        before = self.adapter.snapshot()["devices"][0]
+        await inventory("new")
+        after = self.adapter.snapshot()["devices"][0]
+        self.assertEqual(after["name"], "new")
+        self.assertEqual(after["battery"], 42)
+        self.assertEqual(after["telemetry_metadata"], before["telemetry_metadata"])
+        await self.adapter._on_telemetry(types.SimpleNamespace(
+            topic="custom/z2m/old", payload='{"battery":99}', retain=False))
+        self.assertEqual(self.adapter.snapshot()["devices"][0]["battery"], 42)
+        await self.adapter._on_devices(types.SimpleNamespace(payload="[]"))
+        await inventory("new")
+        self.assertIsNone(self.adapter.snapshot()["devices"][0]["battery"])
+        self.adapter.close()
+
     async def test_partial_failure_cleanup(self):
         self.subscribe.side_effect = [self.unsubscribe[0], RuntimeError("failure")]
         with self.assertRaises(RuntimeError):
