@@ -64,6 +64,12 @@ class Z2MSubscription:
             return
         try:
             devices = normalize_inventory(message.payload, self.network_id)
+            previous = {d["device_id"]: d for d in self._devices or []}
+            for device in devices:
+                old = previous.get(device["device_id"], {})
+                for field in ("battery", "link_quality", "availability", "last_seen_reported", "telemetry_metadata"):
+                    if field in old:
+                        device[field] = deepcopy(old[field])
             self._devices = devices
             self._error = None
         except (ValueError, TypeError):
