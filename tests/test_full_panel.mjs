@@ -145,11 +145,33 @@ try{
      }
    }finally{p.z2mRefreshInventory=original;}
  },tag);
+ // Verify the unified view renders both providers without merging their identities.
+ await page.evaluate(async tag=>{
+   const p=document.querySelector(tag);
+   p.navigate('unified');
+   await p.updateComplete;
+ },tag);
+ await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
+ await page.getByText('Entrance light',{exact:true}).waitFor();
+ assert.ok(await page.getByText('ZHA · default',{exact:true}).count());
+ assert.ok(await page.getByText('Zigbee2MQTT · demo',{exact:true}).count());
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Unified inventory horizontal overflow');
+ await page.screenshot({path:resolve(output,'unified-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
+ await page.evaluate(async tag=>{
+   const p=document.querySelector(tag);
+   p._zhaAbsent=true;p.requestUpdate();await p.updateComplete;
+ },tag);
+ assert.equal(await page.getByText('Entrance light',{exact:true}).count(),0);
+ assert.ok(await page.getByText('MQTT demo sensor',{exact:true}).count());
+ await page.evaluate(async tag=>{
+   const p=document.querySelector(tag);
+   p._zhaAbsent=false;p.navigate('z2m');await p.updateComplete;
+ },tag);
  await page.screenshot({path:resolve(output,'z2m-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  await page.evaluate(async tag=>{const panel=document.querySelector(tag);panel.section='overview';panel.hass={...panel.hass,language:'it'};panel.requestUpdate();await panel.updateComplete;},tag);
  assert.match(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelector('main').innerText,tag),/Inventario e diagnostica/,'Italian locale was not preserved');
  assert.deepEqual(errors,[]);await page.close();
  }
  assert.deepEqual(translationErrors,[],'English localization failures');
- console.log('PASS all dashboard sections in English; Italian locale preserved; 20 screenshots');
+ console.log('PASS all dashboard sections in English; Italian locale preserved; 24 screenshots');
 }finally{await browser.close();server.close();}
