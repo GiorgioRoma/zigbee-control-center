@@ -4,7 +4,7 @@ import {supportReport,downloadReport} from './cc-support.js';
 import './cc-lit-advanced.js';
 import { LitElement, html, nothing, unsafeCSS } from './cc-lit-runtime.js';
 import { uiCss, displayText as e, menuMarkup, toggleMenu, metric, UI_VERSION, fragments ,searchField,nativeSurfaceCss,syncDetailDialog,detailClosed,finalResponsiveCss,ux3Css,mobile4Css,mobileNavCss,mobileFilterCss,mobileDetailCss,haTheme4Css,detail41Css,inventory41Css,polish41Css,polish42Css,areaDisplay,technicalLabel,durationDisplay,deviceIcon,registeredDeviceEntities,diagnosticTable,confirmPrompt,finishPrompt,promptMarkup,loadingIndicator,statusNotice,detailHeader,intervalPrompt,VisiblePoll,boundedRead} from './cc-ui.js';
-import { inventory, samples, statusLabel, roleLabel, fmt } from './zcc-inventory.js';
+import { inventory, unifiedInventory, samples, statusLabel, roleLabel, fmt } from './zcc-inventory.js';
 import { fetchZhaSnapshot, requestTopologyScan, topologySignature, ZHA_API_COMPATIBILITY, fetchDeviceClusters, fetchClusterAttributes, readClusterAttribute, reconfigureZhaDevice } from './zha-adapter.js';
 
 const HISTORY_GET = 'zigbee_control_center/history/get';
@@ -93,7 +93,7 @@ class ZCCPanel extends LitElement {
     this._scanLoop=new VisiblePoll(()=>this.syncScan(),()=>this.scanActive?1000:10000);
     this._inventoryLoop=new VisiblePoll(async()=>{if(!this._hass)return true;await this.loadZhaDevices({silent:true});if(!this._historyLoaded)await this.loadHistory({silent:true});return !this._loadError;},()=>REFRESH_INTERVAL_MS);
     this._z2mLoop=new VisiblePoll(async()=>{
-      if(this.section!=='z2m'||!this.admin||!this._hass?.callWS)return true;
+      if(!['z2m','unified'].includes(this.section)||!this.admin||!this._hass?.callWS)return true;
       await this.z2mRefreshInventory();
       return !this._z2mInventoryError;
     },()=>30000);
@@ -122,7 +122,7 @@ class ZCCPanel extends LitElement {
           this._zhaAbsent=!providers.zha.configured;
           if(this._zhaAbsent) {
             this._zhaDevices=[]; this._loadError='';
-            if(!wasAbsent || !['z2m','settings'].includes(this.section)) this.section='z2m';
+            if(!wasAbsent || !['unified','z2m','settings'].includes(this.section)) this.section='z2m';
             if(this.section==='z2m'&&!document.hidden)await this.z2mRefreshInventory();
             return;
           }
@@ -595,6 +595,25 @@ class ZCCPanel extends LitElement {
       <small>${labels[status] || labels.unknown}</small></div>`;
   }
 
+  unifiedInventoryView(data) {
+    const rows=unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory);
+    return html`<cc-ha-card class="cc-card">
+      <h2>${this.tr('Inventario unificato','Unified inventory')}</h2>
+      <p class="cc-caption">${this.tr('Vista in sola lettura. La disponibilità riportata non certifica la connettività.','Read-only view. Reported availability does not verify connectivity.')}</p>
+      <cc-ha-action ?disabled=${!!this._z2mInventoryBusy} @click=${()=>this.z2mRefreshInventory()}>${this.tr('Aggiorna inventario MQTT','Refresh MQTT inventory')}</cc-ha-action>
+      ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
+      ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
+      <p>${this.tr('Dispositivi ricevuti','Received devices')}: ${rows.length}</p>
+      <div class="z-alerts">${rows.map(d=>html`<cc-ha-card class="cc-card">
+        <strong>${d.name}</strong><small>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</small>
+        <small>${d.device_id}</small><small>${d.manufacturer||'—'} · ${d.model||'—'} · ${d.role}</small>
+        <span>${this.tr('Batteria','Battery')}: ${d.battery===null?'—':d.battery+'%'}</span>
+        <span>LQI: ${d.link_quality===null?'—':d.link_quality+' / 255'}</span>
+        <span>${this.tr('Disponibilità riportata','Reported availability')}: ${d.availability||'—'}</span>
+      </cc-ha-card>`)}</div>
+    </cc-ha-card>`;
+  }
+
   z2mInventoryView() {
     const networks=this._z2mInventory||[];
     const selected=networks.some(n=>n.network_id===this._z2mNetworkFilter)?this._z2mNetworkFilter:'';
@@ -671,7 +690,7 @@ class ZCCPanel extends LitElement {
     if (this.section === 'battery') rows.sort((a, b) => (a.battery ?? 101) - (b.battery ?? 101));
     const options = (values, selected) => fragments(values.map(([key, label]) => html`<option value="${e(key)}" ?selected=${Boolean(selected === key)}>${e(label)}</option>`));
     const disabled = !this.admin || this._busy;
-    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['z2m','settings'].includes(id));
+    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['unified', this.tr('Inventario unificato','Unified inventory')], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['unified','z2m','settings'].includes(id));
     let body = '';
 
     if (this.section === 'overview') {
@@ -695,6 +714,7 @@ class ZCCPanel extends LitElement {
     }
     if (this.section === 'configuration') body = this.configurationOverview(data);
     if (this.section === 'z2m') body = this.z2mInventoryView();
+    if (this.section === 'unified') body = this.unifiedInventoryView(data);
     if (this.section === 'settings' && this._zhaAbsent) body = this.z2mSettings();
     if (this.section === 'settings' && !this._zhaAbsent) body = html`<cc-ha-card class="cc-card"><h2>Acquisizione ZHA</h2><div class="z-setting"><span>Fonte inventario, stato e diagnostica</span><strong class="ok">ZHA nativo</strong></div><div class="z-setting"><span>Aggiornamento dati mentre la dashboard è aperta</span><strong>Ogni 60 secondi</strong></div><div class="z-setting"><span>Scansione topologia radio</span><cc-ha-action id="scan-settings" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this.tr('Scansiona topologia','Scan topology')}</cc-ha-action>${this.scanControls(false)}</div><div class="z-setting"><span>Scansione automatica</span><strong>${this._scanState.auto_enabled ? 'Attiva' : 'Disattivata'} · ${this._scanState.interval_minutes || 60} min</strong><cc-ha-action id="scan-auto-config" ?disabled=${disabled}>${this.tr('Configura','Configure')}</cc-ha-action></div><div class="z-setting"><span>Ultimo aggiornamento inventario</span><strong>${e(fmt(data.updated))}</strong></div><p class="cc-caption">Le scansioni automatiche funzionano anche a dashboard chiusa. Lo storico acquisisce il LQI in cache al termine della scansione.</p><cc-ha-action @click=${()=>this.navigate("diagnostics")}>${this.tr('Diagnostica e registro scansioni','Diagnostics and scan log')}</cc-ha-action></cc-ha-card>${this.z2mSettings()}`;
     if (this.section === 'diagnostics') body = html`<cc-ha-action @click=${()=>this.navigate("settings")}>← Impostazioni</cc-ha-action>${this.diagnosticSummary()}${this.anomalyView()}${this.scanLog()}<cc-ha-action @click=${()=>this.downloadSupport()}>${this.tr('Scarica report di assistenza','Download support report')}</cc-ha-action><div class="z-groups">${group('Sorgente dati', [['Integrazione', 'ZHA'], ['API frontend ZHA', ZHA_API_COMPATIBILITY], ['Inventario', avail ? 'Disponibile' : 'Non disponibile']])}${group('Acquisizione', [['Dispositivi ZHA', ds.length], ['Ultimo aggiornamento', fmt(data.updated)], ['Completamento radio', 'Gestito dal backend']])}${group('Topologia', [['Nodi con vicini', ds.filter(d => d.neighbors.length).length], ['Collegamenti osservati', ds.reduce((n, d) => n + d.neighbors.length, 0)], ['Rotte attive', ds.reduce((n, d) => n + d.routes, 0)]])}${group('Archivio storico', [['Memorizzazione', 'Storage Home Assistant'], ['Campioni', this._historyMeta.sample_count ?? this._history.length], ['Conservazione', `${this._historyMeta.days_retained ?? 30} giorni`], ['Importazione legacy', this._historyMeta.legacy_import?.status || 'In attesa']])}</div>
@@ -731,7 +751,7 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     return html`<cc-table-v320 id="litInventory" .columns=${columns} .rows=${items} .totalCount=${totalCount??items.length} .sort=${key} .descending=${desc} .active=${this.selected} @cc-sort=${ev => { const k = ev.detail.key; this.tableDesc = this.tableSort === k ? !this.tableDesc : false; this.tableSort = k; }} @cc-open=${ev => { this.selected = ev.detail.id; this.detailTab = 'general'; }}></cc-table-v320>`;
   }
 
-  navigate(id) { if(this._zhaAbsent&&!['z2m','settings'].includes(id))return; this.section = id; if(id==='z2m'&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
+  navigate(id) { if(this._zhaAbsent&&!['unified','z2m','settings'].includes(id))return; this.section = id; if(['z2m','unified'].includes(id)&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
   go(id) { if (!id) return; this.navigate('devices'); this.selected = id; this.detailTab = 'general'; }
   applyFilter(f) { this.navigate('devices'); this.roleFilter = f === 'router' ? 'Router' : ''; this.filter = ['all', 'router'].includes(f) ? '' : f; }
   async removeDevice(d) {
