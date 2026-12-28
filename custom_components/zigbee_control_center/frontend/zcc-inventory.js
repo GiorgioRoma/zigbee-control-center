@@ -231,3 +231,31 @@ export const fmt = t => {
   const d = n === null ? new Date(t) : new Date(n * 1000);
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('it-IT');
 };
+
+
+/** Read-only common inventory. Provider and network are part of device identity. */
+export function unifiedInventory(zhaDevices, z2mNetworks, zhaNetworkId='default') {
+  const result=[];
+  const seen=new Set();
+  const add=(provider,networkId,id,d)=>{
+    if(typeof networkId!=='string'||!networkId.trim()||typeof id!=='string'||!id.trim())return;
+    const deviceId=id.toLowerCase();
+    const key=JSON.stringify([provider,networkId,deviceId]);
+    if(seen.has(key))return;
+    seen.add(key);
+    const availability=provider==='zha'?d.status:d.availability;
+    result.push({
+      key,provider,network_id:networkId,device_id:deviceId,
+      name:d.name||id,manufacturer:d.manufacturer||null,model:d.model||null,
+      role:d.role||'Unknown',battery:bounded(d.battery,100),
+      link_quality:bounded(provider==='zha'?d.lqi:d.link_quality,255),
+      availability:['online','offline','partial'].includes(availability)?availability:null,
+      availability_source:provider==='zha'?'zha_inventory':'mqtt_reported',
+      telemetry_freshness:provider==='zigbee2mqtt'?(d.telemetry_freshness||{}):{},
+      live_verified:false,
+    });
+  };
+  for(const d of array(zhaDevices))if(d)add('zha',zhaNetworkId,d.id,d);
+  for(const n of array(z2mNetworks))if(n)for(const d of array(n.devices))if(d)add('zigbee2mqtt',n.network_id,d.device_id,d);
+  return result;
+}
