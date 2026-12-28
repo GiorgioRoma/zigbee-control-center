@@ -580,6 +580,14 @@ class ZCCPanel extends LitElement {
     } finally { this._z2mInventoryBusy=false; this.requestUpdate(); }
   }
 
+  z2mTelemetryField(device, field, label, value) {
+    const status=device.telemetry_freshness?.[field]?.status;
+    const labels={recent:this.tr('Recente','Recent'),stale:this.tr('Obsoleto','Stale'),
+      retained:this.tr('Retained MQTT','MQTT retained'),unknown:this.tr('Sconosciuto','Unknown')};
+    return html`<div class="z-setting"><span>${label}: <strong>${value ?? '—'}</strong></span>
+      <small>${labels[status] || labels.unknown}</small></div>`;
+  }
+
   z2mInventoryView() {
     return html`<cc-ha-card class="cc-card"><h2>Zigbee2MQTT</h2>
       <p class="cc-caption">${this.tr('Inventario separato per rete, in sola lettura. I dati possono essere memorizzati dal broker.','Read-only inventory separated by network. Data may be retained by the broker.')}</p>
@@ -588,7 +596,12 @@ class ZCCPanel extends LitElement {
       ${(this._z2mInventory||[]).map(n=>html`<h3>${n.network_id}</h3>
         <p>${this.tr('Stato riportato dal bridge','Reported bridge state')}: ${n.bridge_reported_state||'—'}</p>
         ${n.inventory_error?html`<p role="alert">${this.tr('Ultimo inventario non valido','Latest inventory invalid')}</p>`:nothing}
-        ${Array.isArray(n.devices)?html`<div class="z-alerts">${n.devices.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.name}</strong><small>${d.device_id}</small><small>${d.manufacturer||'—'} · ${d.model||'—'}</small><small>${d.role||'—'}</small></cc-ha-card>`)}</div>`:html`<p>${this.tr('Inventario non ancora ricevuto','Inventory not yet received')}</p>`}
+        ${Array.isArray(n.devices)?html`<div class="z-alerts">${n.devices.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.name}</strong><small>${d.device_id}</small><small>${d.manufacturer||'—'} · ${d.model||'—'}</small><small>${d.role||'—'}</small>
+          ${this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),Number.isFinite(d.battery)?d.battery+'%':null)}
+          ${this.z2mTelemetryField(d,'link_quality','LQI',Number.isFinite(d.link_quality)?d.link_quality+' / 255':null)}
+          ${this.z2mTelemetryField(d,'availability',this.tr('Disponibilità riportata','Reported availability'),d.availability==='online'?'Online':d.availability==='offline'?'Offline':null)}
+          ${this.z2mTelemetryField(d,'last_seen_reported',this.tr('Ultimo contatto riportato','Reported last seen'),d.last_seen_reported)}
+          <small>${this.tr('Connettività effettiva non verificata','Live connectivity not verified')}</small></cc-ha-card>`)}</div>`:html`<p>${this.tr('Inventario non ancora ricevuto','Inventory not yet received')}</p>`}
       `)}
     </cc-ha-card>`;
   }
