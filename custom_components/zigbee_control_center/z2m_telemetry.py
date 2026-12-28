@@ -34,3 +34,25 @@ def normalize_telemetry(payload: str, *, availability: bool = False) -> dict:
     elif type(last_seen) in (int, float) and 0 <= last_seen <= 10**15 and math.isfinite(last_seen):
         result["last_seen_reported"] = last_seen
     return result
+
+
+# Provisional display thresholds, not device availability timeouts.
+FRESHNESS_SECONDS = {"battery": 86400, "link_quality": 3600,
+                     "availability": 3600, "last_seen_reported": 3600}
+
+
+def telemetry_freshness(metadata: dict, now: float) -> dict:
+    """Classify receipt freshness independently of reported device state."""
+    result = {}
+    for field, threshold in FRESHNESS_SECONDS.items():
+        item = metadata.get(field, {})
+        received = item.get("received_at")
+        if type(received) not in (int, float) or not math.isfinite(received) or received > now:
+            result[field] = {"status": "unknown", "age_seconds": None}
+            continue
+        age = max(0, now - received)
+        retained = item.get("retained")
+        status = ("retained" if retained is True else "unknown" if retained is not False
+                  else "stale" if age >= threshold else "recent")
+        result[field] = {"status": status, "age_seconds": int(age)}
+    return result
