@@ -600,7 +600,18 @@ class ZCCPanel extends LitElement {
     const selected=networks.some(n=>n.network_id===this._z2mNetworkFilter)?this._z2mNetworkFilter:'';
     const query=(this._z2mSearch||'').trim().toLowerCase();
     const filtered=networks.filter(n=>!selected||n.network_id===selected);
-    const matching=n=>(n.devices||[]).filter(d=>!query||[d.name,d.device_id,d.manufacturer,d.model,d.role].join(' ').toLowerCase().includes(query));
+    const sortFields=[['name',this.tr('Nome','Name')],['battery',this.tr('Batteria','Battery')],['link_quality','LQI'],['availability',this.tr('Disponibilità riportata','Reported availability')],['manufacturer',this.tr('Produttore','Manufacturer')],['model',this.tr('Modello','Model')]];
+    const field=sortFields.some(([key])=>key===this._z2mSort)?this._z2mSort:'name';
+    const direction=this._z2mDescending?-1:1;
+    const collator=new Intl.Collator(this._hass?.language==='it'?'it':'en',{numeric:true,sensitivity:'base'});
+    const value=d=>['battery','link_quality'].includes(field)?(Number.isFinite(d[field])?d[field]:null):(typeof d[field]==='string'&&d[field].trim()?d[field]:null);
+    const compare=(a,b)=>{
+      const x=value(a),y=value(b);
+      if(x===null||y===null){if(x!==y)return x===null?1:-1;}
+      else {const order=typeof x==='number'?x-y:collator.compare(x,y);if(order)return direction*order;}
+      return collator.compare(a.name||'',b.name||'')||collator.compare(a.device_id||'',b.device_id||'');
+    };
+    const matching=n=>(n.devices||[]).filter(d=>!query||[d.name,d.device_id,d.manufacturer,d.model,d.role].join(' ').toLowerCase().includes(query)).sort(compare);
     return html`<cc-ha-card class="cc-card"><h2>Zigbee2MQTT</h2>
       <p class="cc-caption">${this.tr('Inventario separato per rete, in sola lettura. I dati possono essere memorizzati dal broker.','Read-only inventory separated by network. Data may be retained by the broker.')}</p>
       <cc-ha-action ?disabled=${!!this._z2mInventoryBusy} @click=${()=>this.z2mRefreshInventory()}>${this.tr('Leggi inventario MQTT','Read MQTT inventory')}</cc-ha-action>
@@ -611,6 +622,10 @@ class ZCCPanel extends LitElement {
           ${networks.map(n=>html`<option value=${n.network_id} ?selected=${selected===n.network_id}>${n.network_id}</option>`)}
         </select></label>
         <label>${this.tr('Cerca dispositivi MQTT','Search MQTT devices')} <input type="search" .value=${this._z2mSearch||''} @input=${ev=>{this._z2mSearch=ev.target.value;this.requestUpdate();}}></label>
+        <label>${this.tr('Ordina per','Sort by')} <select .value=${field} @change=${ev=>{this._z2mSort=ev.target.value;this.requestUpdate();}}>
+          ${sortFields.map(([key,label])=>html`<option value=${key} ?selected=${key===field}>${label}</option>`)}
+        </select></label>
+        <label><input type="checkbox" .checked=${!!this._z2mDescending} @change=${ev=>{this._z2mDescending=ev.target.checked;this.requestUpdate();}}> ${this.tr('Decrescente','Descending')}</label>
       </div>
       ${filtered.map(n=>html`<h3>${n.network_id}</h3>
         <p>${this.tr('Stato riportato dal bridge','Reported bridge state')}: ${n.bridge_reported_state||'—'}</p>
