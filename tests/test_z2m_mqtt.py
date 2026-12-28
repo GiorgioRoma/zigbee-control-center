@@ -15,7 +15,7 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
         package.__path__ = [str(ROOT)]
         ha = types.ModuleType("homeassistant")
         components = types.ModuleType("homeassistant.components")
-        self.unsubscribe = [Mock(), Mock()]
+        self.unsubscribe = [Mock(), Mock(), Mock()]
         self.subscribe = AsyncMock(side_effect=self.unsubscribe)
         components.mqtt = types.SimpleNamespace(async_subscribe=self.subscribe)
         self.modules = patch.dict(sys.modules, {
@@ -33,7 +33,7 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
     async def test_lifecycle_and_snapshot(self):
         await self.adapter.start()
         await self.adapter.start()
-        self.assertEqual(self.subscribe.await_count, 2)
+        self.assertEqual(self.subscribe.await_count, 3)
         self.assertEqual(self.subscribe.call_args_list[0].args[1], "custom/z2m/bridge/devices")
         await self.adapter._on_devices(types.SimpleNamespace(payload="[]"))
         await self.adapter._on_state(types.SimpleNamespace(payload='{"state":"online"}'))
@@ -50,6 +50,23 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.adapter.snapshot()["subscribed"])
         await self.adapter._on_state(types.SimpleNamespace(payload="online"))
         self.assertIsNone(self.adapter.snapshot()["bridge_reported_state"])
+
+    async def test_telemetry_known_device(self):
+        await self.adapter.start()
+        self.assertEqual(self.subscribe.call_args_list[2].args[1], "custom/z2m/#")
+        await self.adapter._on_devices(types.SimpleNamespace(payload='[{"ieee_address":"0x0011223344556677","friendly_name":"room/sensor"}]'))
+        for topic, payload in (("room/sensor", '{"battery":42,"linkquality":100}'),
+                               ("room/sensor/availability", '{"state":"online"}'),
+                               ("unknown", '{"battery":99}')):
+            await self.adapter._on_telemetry(types.SimpleNamespace(
+                topic="custom/z2m/"+topic, payload=payload, retain=True))
+        device = self.adapter.snapshot()["devices"][0]
+        self.assertEqual(device["battery"], 42)
+        self.assertEqual(device["link_quality"], 100)
+        self.assertEqual(device["availability"], "online")
+        self.assertTrue(device["telemetry_metadata"]["battery"]["retained"])
+        self.assertFalse(self.adapter.snapshot()["live_verified"])
+        self.adapter.close()
 
     async def test_partial_failure_cleanup(self):
         self.subscribe.side_effect = [self.unsubscribe[0], RuntimeError("failure")]
