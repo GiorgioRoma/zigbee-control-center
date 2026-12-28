@@ -259,3 +259,37 @@ export function unifiedInventory(zhaDevices, z2mNetworks, zhaNetworkId='default'
   for(const n of array(z2mNetworks))if(n)for(const d of array(n.devices))if(d)add('zigbee2mqtt',n.network_id,d.device_id,d);
   return result;
 }
+
+
+/** Summarize received inventory only; unknown measurements are never counted as failures. */
+export function summarizeUnifiedInventory(rows) {
+  const summarize=devices=>{
+    const result={total:devices.length,online:0,offline:0,partial:0,unknown:0,
+      coordinator:0,router:0,end_device:0,unknown_role:0,
+      battery_known:0,battery_low:0,lqi_known:0,lqi_low:0,
+      mqtt_stale_devices:0,mqtt_retained_devices:0,mqtt_unknown_devices:0};
+    for(const d of devices){
+      result[['online','offline','partial'].includes(d.availability)?d.availability:'unknown']++;
+      result[({Coordinator:'coordinator',Router:'router',EndDevice:'end_device'})[d.role]||'unknown_role']++;
+      if(Number.isFinite(d.battery)){result.battery_known++;if(d.battery<=20)result.battery_low++;}
+      if(Number.isFinite(d.link_quality)){result.lqi_known++;if(d.link_quality<80)result.lqi_low++;}
+      if(d.provider==='zigbee2mqtt'){
+        const statuses=['battery','link_quality','availability'].map(field=>d.telemetry_freshness?.[field]?.status||'unknown');
+        if(statuses.includes('stale'))result.mqtt_stale_devices++;
+        if(statuses.includes('retained'))result.mqtt_retained_devices++;
+        if(statuses.includes('unknown'))result.mqtt_unknown_devices++;
+      }
+    }
+    return result;
+  };
+  const devices=array(rows).filter(d=>d&&['zha','zigbee2mqtt'].includes(d.provider));
+  const groups=new Map();
+  for(const d of devices){
+    const key=JSON.stringify([d.provider,d.network_id]);
+    if(!groups.has(key))groups.set(key,{provider:d.provider,network_id:d.network_id,devices:[]});
+    groups.get(key).devices.push(d);
+  }
+  return {total:summarize(devices),providers:{zha:summarize(devices.filter(d=>d.provider==='zha')),
+    zigbee2mqtt:summarize(devices.filter(d=>d.provider==='zigbee2mqtt'))},
+    networks:[...groups.values()].map(g=>({provider:g.provider,network_id:g.network_id,...summarize(g.devices)}))};
+}
