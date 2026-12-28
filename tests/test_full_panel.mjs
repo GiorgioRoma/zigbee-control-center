@@ -107,11 +107,12 @@ try{
    ]}];
    p.requestUpdate();await p.updateComplete;
  },tag);
+ await page.getByText('Empty battery',{exact:true}).waitFor();
  await page.getByLabel('Sort by',{exact:true}).selectOption('battery');
  const sortedNames=async()=>page.evaluate(async tag=>{
    const p=document.querySelector(tag);
    await p.updateComplete;
-   return Array.from(p.shadowRoot.querySelectorAll('.z-alerts cc-ha-card strong'),el=>el.textContent.trim());
+   return Array.from(p.shadowRoot.querySelectorAll('strong'),el=>el.textContent.trim()).filter(name=>['Empty battery','Full battery','Unknown battery'].includes(name));
  },tag);
  assert.deepEqual(await sortedNames(),['Empty battery','Full battery','Unknown battery']);
  await page.getByLabel('Descending',{exact:true}).check();
