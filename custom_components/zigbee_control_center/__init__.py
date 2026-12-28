@@ -16,6 +16,8 @@ from homeassistant.helpers.storage import Store
 from homeassistant.exceptions import ConfigEntryNotReady
 
 from .providers import discover_providers
+from .z2m_manager import Z2MManager
+from .z2m_store import Z2MConfigStore
 from .scan_manager import ScanManager
 from .anomaly_monitor import AnomalyMonitor
 from datetime import timedelta
@@ -35,7 +37,12 @@ LEGACY_HISTORY_ENTITY = "sensor.zigbee_monitor_inventory"
 @websocket_api.async_response
 async def websocket_providers(hass, connection, msg):
     """Expose prerequisite status without probing or changing radio networks."""
-    connection.send_result(msg["id"], discover_providers(hass.config_entries))
+    result = discover_providers(hass.config_entries)
+    data = hass.data.get(DOMAIN, {})
+    manager = data.get("z2m_manager")
+    result["zigbee2mqtt"]["networks"] = manager.snapshots() if manager else []
+    result["zigbee2mqtt"]["startup_error"] = data.get("z2m_startup_error")
+    connection.send_result(msg["id"], result)
 
 
 def _history_store(hass: HomeAssistant) -> ZigbeeHistoryStore:
@@ -490,10 +497,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         require_admin=True,
         config={},
     )
+    z2m_manager = domain_data["z2m_manager"] = Z2MManager(hass)
+    domain_data["z2m_store"] = Z2MConfigStore(hass)
+    domain_data["z2m_startup_error"] = None
+    try:
+        networks = await domain_data["z2m_store"].load()
+        if networks and not hass.config_entries.async_entries("mqtt"):
+            domain_data["z2m_startup_error"] = "mqtt_not_configured"
+        else:
+            for network in networks:
+                await z2m_manager.add(network.network_id, network.base_topic)
+    except Exception:
+        await z2m_manager.close()
+        domain_data["z2m_startup_error"] = "network_start_failed"
+        logging.getLogger(__name__).warning("Zigbee2MQTT network startup failed")
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    z2m_manager = hass.data[DOMAIN].pop("z2m_manager", None)
+    if z2m_manager is not None:
+        await z2m_manager.close()
     await hass.data[DOMAIN]["anomaly_monitor"].close()
     await hass.data[DOMAIN]["scan_manager"].close()
     frontend.async_remove_panel(hass, PANEL_PATH)
