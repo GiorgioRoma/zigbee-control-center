@@ -543,6 +543,37 @@ class ZCCPanel extends LitElement {
     return html`<cc-ha-card class="cc-card"><h2>Distribuzione terminali</h2><div class="cc-table-wrap">${diagnosticTable(["Coordinatore / router", "Terminali collegati", "Rotte attive", "Vicini"],(fragments(routers.map(d => [html`<cc-ha-action @click=${()=>this.go(d.id)}>${e(d.name)}</cc-ha-action>`,html`${d.children.length}`,html`${e(d.routes)}`,html`${d.neighbors.length}`]))))}</div></cc-ha-card>`;
   }
 
+  async z2mLoad(save=false) {
+    if (!this.admin || this._z2mBusy || !this._hass?.callWS) return;
+    this._z2mBusy=true; this._z2mError=''; this.requestUpdate();
+    try {
+      if(save) await this._hass.callWS({type:'zigbee_control_center/z2m/networks/save',networks:this._z2mDraft.map(n=>({...n}))});
+      const result=await this._hass.callWS({type:'zigbee_control_center/z2m/networks/get'});
+      this._z2mDraft=result.networks.map(n=>({...n}));
+      this._z2mStatus=result.status;
+      this._z2mError=result.startup_error||'';
+    } catch (_) { this._z2mError=this.tr('Operazione non confermata. Ricaricare la configurazione.','Operation not confirmed. Reload configuration.'); }
+    finally { this._z2mBusy=false; this.requestUpdate(); }
+  }
+
+  z2mSettings() {
+    const busy=!!this._z2mBusy;
+    const draft=this._z2mDraft;
+    return html`<cc-ha-card class="cc-card"><h2>Zigbee2MQTT</h2>
+      <p class="cc-caption">${this.tr('Inventario in sola lettura. Lo stato riportato dal bridge non prova la connessione attiva.','Read-only inventory. Reported bridge state does not prove live connectivity.')}</p>
+      <cc-ha-action ?disabled=${busy} @click=${()=>this.z2mLoad()}>${this.tr('Carica configurazione','Load configuration')}</cc-ha-action>
+      ${this._z2mError?html`<p role="alert">${this._z2mError}</p>`:nothing}
+      ${draft?html`${draft.map((n,i)=>html`<div class="z-setting">
+        <label>${this.tr('Identificativo rete','Network ID')} <input .value=${n.network_id} ?disabled=${busy} @input=${ev=>{n.network_id=ev.target.value;}}></label>
+        <label>MQTT base topic <input .value=${n.base_topic} ?disabled=${busy} @input=${ev=>{n.base_topic=ev.target.value;}}></label>
+        <cc-ha-action ?disabled=${busy} @click=${()=>{draft.splice(i,1);this.requestUpdate();}}>${this.tr('Rimuovi','Remove')}</cc-ha-action>
+      </div>`)}
+      <div class="z-actions"><cc-ha-action ?disabled=${busy} @click=${()=>{draft.push({network_id:'',base_topic:'zigbee2mqtt'});this.requestUpdate();}}>${this.tr('Aggiungi rete','Add network')}</cc-ha-action>
+      <cc-ha-action ?disabled=${busy} @click=${()=>this.z2mLoad(true)}>${this.tr('Salva reti','Save networks')}</cc-ha-action></div>`:nothing}
+      ${(this._z2mStatus||[]).map(n=>html`<div class="z-setting"><strong>${n.network_id}</strong><span>${n.bridge_reported_state||'—'} · ${this.tr('Dispositivi','Devices')}: ${Array.isArray(n.devices)?n.devices.length:'—'}</span></div>`)}
+    </cc-ha-card>`;
+  }
+
   render(){return localizeTemplate(this.renderContent(),this._hass?.language);}
   renderContent(){
     const data = this.data, ds = data.devices, avail = data.available, find = id => data.byId.get(id), detail = find(this.selected);
@@ -579,7 +610,7 @@ class ZCCPanel extends LitElement {
       body = html`<cc-ha-card class="cc-card"><div class="z-head"><h2>${this.tr('Storico LQI','LQI history')}</h2><cc-ha-action id="save-cache-snapshot" ?disabled=${disabled || this._busy || this.scanActive}>Salva campione cache ZHA</cc-ha-action></div><p class="cc-caption">I nuovi campioni sono fotografie della cache, non scansioni radio certificate.</p>${d ? html`<cc-select-v320 class="z-history-select" id="history" .value=${d.id} aria-label="Dispositivo per storico">${options(ds.map(x => [x.id, x.name]), d.id)}</cc-select-v320>${this.chart(data, d.id)}` : html`<p>Nessun dispositivo disponibile.</p>`}<p class="cc-caption">Archivio persistente del Control Center · ${e(this._historyMeta.days_retained ?? 30)} giorni · ${e(this._historyMeta.sample_count ?? data.history.length)} campioni. Importazione legacy: ${e(this._historyMeta.legacy_import?.status || 'in attesa')} (${e(this._historyMeta.legacy_import?.imported ?? 0)} campioni).</p>${this._historyError ? html`<div class="cc-error">${e(this._historyError)}</div>` : ''}</cc-ha-card>`;
     }
     if (this.section === 'configuration') body = this.configurationOverview(data);
-    if (this.section === 'settings') body = html`<cc-ha-card class="cc-card"><h2>Acquisizione ZHA</h2><div class="z-setting"><span>Fonte inventario, stato e diagnostica</span><strong class="ok">ZHA nativo</strong></div><div class="z-setting"><span>Aggiornamento dati mentre la dashboard è aperta</span><strong>Ogni 60 secondi</strong></div><div class="z-setting"><span>Scansione topologia radio</span><cc-ha-action id="scan-settings" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this.tr('Scansiona topologia','Scan topology')}</cc-ha-action>${this.scanControls(false)}</div><div class="z-setting"><span>Scansione automatica</span><strong>${this._scanState.auto_enabled ? 'Attiva' : 'Disattivata'} · ${this._scanState.interval_minutes || 60} min</strong><cc-ha-action id="scan-auto-config" ?disabled=${disabled}>${this.tr('Configura','Configure')}</cc-ha-action></div><div class="z-setting"><span>Ultimo aggiornamento inventario</span><strong>${e(fmt(data.updated))}</strong></div><p class="cc-caption">Le scansioni automatiche funzionano anche a dashboard chiusa. Lo storico acquisisce il LQI in cache al termine della scansione.</p><cc-ha-action @click=${()=>this.navigate("diagnostics")}>${this.tr('Diagnostica e registro scansioni','Diagnostics and scan log')}</cc-ha-action></cc-ha-card>`;
+    if (this.section === 'settings') body = html`<cc-ha-card class="cc-card"><h2>Acquisizione ZHA</h2><div class="z-setting"><span>Fonte inventario, stato e diagnostica</span><strong class="ok">ZHA nativo</strong></div><div class="z-setting"><span>Aggiornamento dati mentre la dashboard è aperta</span><strong>Ogni 60 secondi</strong></div><div class="z-setting"><span>Scansione topologia radio</span><cc-ha-action id="scan-settings" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this.tr('Scansiona topologia','Scan topology')}</cc-ha-action>${this.scanControls(false)}</div><div class="z-setting"><span>Scansione automatica</span><strong>${this._scanState.auto_enabled ? 'Attiva' : 'Disattivata'} · ${this._scanState.interval_minutes || 60} min</strong><cc-ha-action id="scan-auto-config" ?disabled=${disabled}>${this.tr('Configura','Configure')}</cc-ha-action></div><div class="z-setting"><span>Ultimo aggiornamento inventario</span><strong>${e(fmt(data.updated))}</strong></div><p class="cc-caption">Le scansioni automatiche funzionano anche a dashboard chiusa. Lo storico acquisisce il LQI in cache al termine della scansione.</p><cc-ha-action @click=${()=>this.navigate("diagnostics")}>${this.tr('Diagnostica e registro scansioni','Diagnostics and scan log')}</cc-ha-action></cc-ha-card>${this.z2mSettings()}`;
     if (this.section === 'diagnostics') body = html`<cc-ha-action @click=${()=>this.navigate("settings")}>← Impostazioni</cc-ha-action>${this.diagnosticSummary()}${this.anomalyView()}${this.scanLog()}<cc-ha-action @click=${()=>this.downloadSupport()}>${this.tr('Scarica report di assistenza','Download support report')}</cc-ha-action><div class="z-groups">${group('Sorgente dati', [['Integrazione', 'ZHA'], ['API frontend ZHA', ZHA_API_COMPATIBILITY], ['Inventario', avail ? 'Disponibile' : 'Non disponibile']])}${group('Acquisizione', [['Dispositivi ZHA', ds.length], ['Ultimo aggiornamento', fmt(data.updated)], ['Completamento radio', 'Gestito dal backend']])}${group('Topologia', [['Nodi con vicini', ds.filter(d => d.neighbors.length).length], ['Collegamenti osservati', ds.reduce((n, d) => n + d.neighbors.length, 0)], ['Rotte attive', ds.reduce((n, d) => n + d.routes, 0)]])}${group('Archivio storico', [['Memorizzazione', 'Storage Home Assistant'], ['Campioni', this._historyMeta.sample_count ?? this._history.length], ['Conservazione', `${this._historyMeta.days_retained ?? 30} giorni`], ['Importazione legacy', this._historyMeta.legacy_import?.status || 'In attesa']])}</div>
 ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"error")}` : ''}`;
 
