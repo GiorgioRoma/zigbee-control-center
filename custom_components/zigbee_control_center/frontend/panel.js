@@ -596,14 +596,33 @@ class ZCCPanel extends LitElement {
   }
 
   unifiedInventoryView(data) {
-    const rows=unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory);
+    const all=unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory);
+    const provider=this._unifiedProvider||'';
+    const networkKey=d=>JSON.stringify([d.provider,d.network_id]);
+    const networks=[...new Map(all.filter(d=>!provider||d.provider===provider).map(d=>[networkKey(d),d])).entries()];
+    const network=networks.some(([key])=>key===this._unifiedNetwork)?this._unifiedNetwork:'';
+    const query=(this._unifiedSearch||'').trim().toLowerCase();
+    const rows=all.filter(d=>(!provider||d.provider===provider)&&(!network||networkKey(d)===network)
+      &&(!this._unifiedRole||d.role===this._unifiedRole)
+      &&(!this._unifiedAvailability||(d.availability||'unknown')===this._unifiedAvailability)
+      &&(!query||[d.name,d.device_id,d.manufacturer,d.model,d.role].join(' ').toLowerCase().includes(query)));
+    const select=(label,value,choices,change)=>html`<label>${label} <select aria-label=${label} .value=${value} @change=${ev=>{change(ev.target.value);this.requestUpdate();}}>${choices.map(([key,name])=>html`<option value=${key} ?selected=${key===value}>${name}</option>`)}</select></label>`;
+    const any=this.tr('Tutti','All');
     return html`<cc-ha-card class="cc-card">
       <h2>${this.tr('Inventario unificato','Unified inventory')}</h2>
       <p class="cc-caption">${this.tr('Vista in sola lettura. La disponibilità riportata non certifica la connettività.','Read-only view. Reported availability does not verify connectivity.')}</p>
       <cc-ha-action ?disabled=${!!this._z2mInventoryBusy} @click=${()=>this.z2mRefreshInventory()}>${this.tr('Aggiorna inventario MQTT','Refresh MQTT inventory')}</cc-ha-action>
       ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
       ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
-      <p>${this.tr('Dispositivi ricevuti','Received devices')}: ${rows.length}</p>
+      <div class="z-actions">
+        ${select(this.tr('Provider inventario','Inventory provider'),provider,[['',any],['zha','ZHA'],['zigbee2mqtt','Zigbee2MQTT']],v=>{this._unifiedProvider=v;this._unifiedNetwork='';})}
+        ${select(this.tr('Rete inventario','Inventory network'),network,[['',any],...networks.map(([key,d])=>[key,(d.provider==='zha'?'ZHA':'Zigbee2MQTT')+' · '+d.network_id])],v=>this._unifiedNetwork=v)}
+        ${select(this.tr('Ruolo','Role'),this._unifiedRole||'',[['',any],...['Coordinator','Router','EndDevice','Unknown'].map(r=>[r,r])],v=>this._unifiedRole=v)}
+        ${select(this.tr('Disponibilità riportata','Reported availability'),this._unifiedAvailability||'',[['',any],...['online','offline','partial','unknown'].map(r=>[r,r])],v=>this._unifiedAvailability=v)}
+        <label>${this.tr('Cerca inventario','Search inventory')} <input aria-label=${this.tr('Cerca inventario','Search inventory')} .value=${this._unifiedSearch||''} @input=${ev=>{this._unifiedSearch=ev.target.value;this.requestUpdate();}}></label>
+      </div>
+      <p>${this.tr('Dispositivi ricevuti','Received devices')}: ${all.length} · ${this.tr('Risultati','Results')}: ${rows.length}</p>
+      ${!rows.length?html`<p>${this.tr('Nessun dispositivo corrispondente','No matching inventory devices')}</p>`:nothing}
       <div class="z-alerts">${rows.map(d=>html`<cc-ha-card class="cc-card">
         <strong>${d.name}</strong><small>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</small>
         <small>${d.device_id}</small><small>${d.manufacturer||'—'} · ${d.model||'—'} · ${d.role}</small>
