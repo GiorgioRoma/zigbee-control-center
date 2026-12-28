@@ -75,6 +75,31 @@ try{
    assert.ok(await page.getByText(label,{exact:true}).count(), 'Missing Z2M label: '+label);
  }
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Z2M horizontal overflow');
+ // Exercise the real polling callback without waiting for a 30-second timer.
+ await page.evaluate(async tag=>{
+   const p=document.querySelector(tag);
+   const original=p.z2mRefreshInventory;
+   let reads=0;
+   p.z2mRefreshInventory=async()=>{reads++;};
+   try{
+     p.section='overview';
+     await p._z2mLoop.run();
+     if(reads!==0)throw Error('Z2M poll ran outside inventory');
+     p.section='z2m';
+     await p._z2mLoop.run();
+     if(reads!==1)throw Error('Z2M poll did not refresh inventory');
+     const hidden=Object.getOwnPropertyDescriptor(document,'hidden');
+     Object.defineProperty(document,'hidden',{configurable:true,value:true});
+     try{
+       p._z2mLoop.onVisibility();
+       await p._z2mLoop.tick();
+       if(reads!==1)throw Error('Z2M poll ran while hidden');
+     }finally{
+       if(hidden)Object.defineProperty(document,'hidden',hidden);
+       else delete document.hidden;
+     }
+   }finally{p.z2mRefreshInventory=original;}
+ },tag);
  await page.screenshot({path:resolve(output,'z2m-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  await page.evaluate(async tag=>{const panel=document.querySelector(tag);panel.section='overview';panel.hass={...panel.hass,language:'it'};panel.requestUpdate();await panel.updateComplete;},tag);
  assert.match(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelector('main').innerText,tag),/Inventario e diagnostica/,'Italian locale was not preserved');
