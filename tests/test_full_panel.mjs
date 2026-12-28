@@ -108,7 +108,11 @@ try{
    p.requestUpdate();await p.updateComplete;
  },tag);
  await page.getByLabel('Sort by',{exact:true}).selectOption('battery');
- const sortedNames=()=>page.locator('main .z-alerts cc-ha-card > strong').allTextContents();
+ const sortedNames=async()=>page.evaluate(async tag=>{
+   const p=document.querySelector(tag);
+   await p.updateComplete;
+   return Array.from(p.shadowRoot.querySelectorAll('.z-alerts cc-ha-card strong'),el=>el.textContent.trim());
+ },tag);
  assert.deepEqual(await sortedNames(),['Empty battery','Full battery','Unknown battery']);
  await page.getByLabel('Descending',{exact:true}).check();
  assert.deepEqual(await sortedNames(),['Full battery','Empty battery','Unknown battery']);
