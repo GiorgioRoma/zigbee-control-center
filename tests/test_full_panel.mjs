@@ -33,7 +33,11 @@ try{
  const backups={records:devices.slice(0,5).map((d,i)=>({id:'demo'+i,mac:d.mac,name:d.name,firmware:d.firmware,size:4096,created:now-3600,verified_at:now-60})),report:[],jobs:{},critical:[devices[0].mac],threshold:-75,retention:5,schedule:60};
  const scan={status:'completed',records:[{origin:'manual',status:'completed',elapsed:120,saved:true,started:now-120,finished:now}],auto_enabled:true,interval_minutes:60};
  const responses={'tasmota_control_center/inventory':{devices,discovery:{full_minutes:60,known_minutes:2},mqtt:{active:true,total:42},scanning:false},'tasmota_control_center/backup':backups,'tasmota_control_center/ota':{rows:[]},'zha/devices':zdevices,'config/area_registry/list':[{area_id:'first',name:'First floor'},{area_id:'second',name:'Second floor'}],'config/entity_registry/list':[],'zigbee_control_center/history/get':{history:[],meta:{legacy_import:{status:'completed'}}},'zigbee_control_center/scan/status':scan};
- panel.hass={language:'en',user:{is_admin:true},config:{version:'2026.12.2'},states,areas:{},devices:{},entities:{},callWS:async msg=>msg.type.endsWith('/anomalies')?anomalies:msg.type.endsWith('/configuration_history')?journal:responses[msg.type]??{},callService:async()=>{}};
+ let z2mNetworks=[{network_id:'demo',base_topic:'zigbee2mqtt'}];
+ const z2mCalls=[];
+ panel._testZ2mCalls=z2mCalls;
+ const z2mResponse=()=>({networks:z2mNetworks.map(n=>({...n})),status:z2mNetworks.map(n=>({network_id:n.network_id,bridge_reported_state:'online',devices:[]}))});
+ panel.hass={language:'en',user:{is_admin:true},config:{version:'2026.12.2'},states,areas:{},devices:{},entities:{},callWS:async msg=>msg.type==='zigbee_control_center/z2m/networks/get'?z2mResponse():msg.type==='zigbee_control_center/z2m/networks/save'?(z2mCalls.push(msg),z2mNetworks=msg.networks.map(n=>({...n})),z2mResponse()):msg.type.endsWith('/anomalies')?anomalies:msg.type.endsWith('/configuration_history')?journal:responses[msg.type]??{},callService:async()=>{}};
  document.body.append(panel);
  if(n==='tasmota'){panel.data=devices;panel.backups=backups;panel.ota={rows:[]};panel.mqtt={active:true,total:42};}
  else{panel._zhaDevices=zdevices;panel._areas={first:'First floor',second:'Second floor'};panel._scanState=scan;}
@@ -51,6 +55,19 @@ try{
  if(w===1440&&!dark) console.log('English UI '+section+': '+visibleText);
  if(captureSections.has(section)) await page.screenshot({path:resolve(output,section+'-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  }
+ await page.evaluate(async tag=>{const p=document.querySelector(tag);p.section='settings';p.requestUpdate();await p.updateComplete;},tag);
+ await page.getByText('Load configuration',{exact:true}).click();
+ await page.waitForFunction(tag=>document.querySelector(tag)._z2mDraft?.length===1,tag);
+ await page.getByText('Add network',{exact:true}).click();
+ await page.getByLabel('Network ID',{exact:true}).last().fill('garage');
+ await page.getByLabel('MQTT base topic',{exact:true}).last().fill('garage/z2m');
+ await page.getByText('Save networks',{exact:true}).click();
+ await page.waitForFunction(tag=>document.querySelector(tag)._testZ2mCalls.length===1&&!document.querySelector(tag)._z2mBusy,tag);
+ assert.deepEqual(await page.evaluate(tag=>document.querySelector(tag)._testZ2mCalls[0].networks,tag),[{network_id:'demo',base_topic:'zigbee2mqtt'},{network_id:'garage',base_topic:'garage/z2m'}]);
+ await page.getByText('Remove',{exact:true}).last().click();
+ await page.getByText('Save networks',{exact:true}).click();
+ await page.waitForFunction(tag=>document.querySelector(tag)._testZ2mCalls.length===2&&!document.querySelector(tag)._z2mBusy,tag);
+ assert.equal(await page.evaluate(tag=>document.querySelector(tag)._testZ2mCalls[1].networks.length,tag),1);
  await page.evaluate(async tag=>{const panel=document.querySelector(tag);panel.section='overview';panel.hass={...panel.hass,language:'it'};panel.requestUpdate();await panel.updateComplete;},tag);
  assert.match(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelector('main').innerText,tag),/Inventario e diagnostica/,'Italian locale was not preserved');
  assert.deepEqual(errors,[]);await page.close();
