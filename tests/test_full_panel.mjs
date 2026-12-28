@@ -97,6 +97,24 @@ try{
  assert.ok(await page.getByText('No matching devices',{exact:true}).count());
  await page.getByLabel('Search MQTT devices',{exact:true}).fill('');
  await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
+ // Sorting must preserve zero and place unknown values last in both directions.
+ await page.evaluate(async tag=>{
+   const p=document.querySelector(tag);
+   p._z2mInventory=[{network_id:'sorting',devices:[
+     {name:'Unknown battery',device_id:'0x0011223344556601',battery:null},
+     {name:'Full battery',device_id:'0x0011223344556602',battery:100},
+     {name:'Empty battery',device_id:'0x0011223344556603',battery:0}
+   ]}];
+   p.requestUpdate();await p.updateComplete;
+ },tag);
+ await page.getByLabel('Sort by',{exact:true}).selectOption('battery');
+ const sortedNames=()=>page.locator('main .z-alerts cc-ha-card > strong').allTextContents();
+ assert.deepEqual(await sortedNames(),['Empty battery','Full battery','Unknown battery']);
+ await page.getByLabel('Descending',{exact:true}).check();
+ assert.deepEqual(await sortedNames(),['Full battery','Empty battery','Unknown battery']);
+ await page.getByLabel('Descending',{exact:true}).uncheck();
+ await page.getByLabel('Sort by',{exact:true}).selectOption('name');
+ assert.deepEqual(await sortedNames(),['Empty battery','Full battery','Unknown battery']);
  // Exercise the real polling callback without waiting for a 30-second timer.
  await page.evaluate(async tag=>{
    const p=document.querySelector(tag);
