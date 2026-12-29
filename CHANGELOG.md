@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0-beta.1 — development candidate, not yet published
+
+- Experimental ZHA and Zigbee2MQTT coexistence, MQTT-only setup, independent network identities and unified inventory.
+- MQTT telemetry freshness, battery dashboard, persistent anomaly observations and opt-in notifications.
+- Bounded telemetry history, time filters, statistics and explicit correlated mesh scans.
+- Persistent topology archive and comparison of observed map differences.
+- Zigbee2MQTT configuration writes, reporting and OTA excluded; physical bridge and upgrade acceptance pending.
+
 ## 1.0.0 — 2026-12-17
 
 - First stable release, based on the validated RC19.
