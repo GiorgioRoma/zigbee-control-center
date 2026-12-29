@@ -137,6 +137,8 @@ class ZCCPanel extends LitElement {
         this._zhaDevices = snapshot.devices;
         this._areas = snapshot.areas;
         this._inventoryUpdated = snapshot.fetchedAt;
+        if(this.section==='overview'&&this._z2mInventory?.length&&!this._initialProviderViewResolved)this.section='multiprovider';
+        this._initialProviderViewResolved=true;
         this._loadError = '';
         if (!silent) this.notice = `Inventario ZHA aggiornato: ${snapshot.devices.length} dispositivi.`;
       } catch (err) {
@@ -791,7 +793,6 @@ class ZCCPanel extends LitElement {
     return html`<cc-ha-card class="cc-card">
       <h2>${this.tr('Batterie multiprovider','Multiprovider batteries')}</h2>
       <p class="cc-caption">${this.tr('Valori riportati, non una verifica della connettività. Un valore assente non indica necessariamente una batteria scarica.','Reported values, not connectivity verification. Missing values do not necessarily indicate a low battery.')}</p>
-      <cc-ha-action @click=${()=>this.z2mRefreshInventory()}>${this.tr('Aggiorna inventario MQTT','Refresh MQTT inventory')}</cc-ha-action>
       ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
       ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
       <div class="z-actions">
@@ -834,7 +835,6 @@ class ZCCPanel extends LitElement {
     return html`<cc-ha-card class="cc-card">
       <h2>${this.tr('Riepilogo multiprovider','Multiprovider summary')}</h2>
       <p class="cc-caption">${this.tr('Statistiche dei soli dispositivi ricevuti; la disponibilità riportata non certifica la connettività.','Statistics of received devices only; reported availability does not verify connectivity.')}</p>
-      <cc-ha-action @click=${()=>this.z2mRefreshInventory()}>${this.tr('Aggiorna inventario MQTT','Refresh MQTT inventory')}</cc-ha-action>
       ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
       ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
       <p>${this.tr('Reti con dispositivi','Networks with devices')}: <b>${summary.networks.length}</b></p>
@@ -882,7 +882,6 @@ class ZCCPanel extends LitElement {
     return html`<cc-ha-card class="cc-card">
       <h2>${this.tr('Inventario unificato','Unified inventory')}</h2>
       <p class="cc-caption">${this.tr('Vista in sola lettura. La disponibilità riportata non certifica la connettività.','Read-only view. Reported availability does not verify connectivity.')}</p>
-      <cc-ha-action ?disabled=${!!this._z2mInventoryBusy} @click=${()=>this.z2mRefreshInventory()}>${this.tr('Aggiorna inventario MQTT','Refresh MQTT inventory')}</cc-ha-action>
       ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
       ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
       <div class="z-actions">
@@ -897,7 +896,7 @@ class ZCCPanel extends LitElement {
       <p>${this.tr('Dispositivi ricevuti','Received devices')}: ${all.length} · ${this.tr('Risultati','Results')}: ${rows.length}</p>
       ${!rows.length?html`<p>${this.tr('Nessun dispositivo corrispondente','No matching inventory devices')}</p>`:nothing}
       <div class="cc-table-wrap z-table"><table><thead><tr>${[this.tr('Dispositivo','Device'),'Provider',this.tr('Rete','Network'),this.tr('Tipo','Type'),this.tr('Stato','Status'),this.tr('Batteria','Battery'),'LQI'].map(label=>html`<th>${label}</th>`)}</tr></thead><tbody>${rows.map(d=>html`<tr>
-        <td>${d.provider==='zha'?html`<button class="z-device" @click=${()=>this.go(d.device_id)}>${d.name}</button>`:html`<strong>${d.name}</strong>`}<div class="cc-caption">${d.manufacturer||'—'} · ${d.model||'—'}</div><div class="cc-caption">${d.device_id}</div></td>
+        <td>${d.provider==='zha'?html`<button class="z-device" @click=${()=>this.go(data.devices.find(z=>String(z.id).toLowerCase()===d.device_id)?.id||d.device_id)}>${d.name}</button>`:html`<strong>${d.name}</strong>`}<div class="cc-caption">${d.manufacturer||'—'} · ${d.model||'—'}</div><div class="cc-caption">${d.device_id}</div></td>
         <td>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'}</td><td>${d.network_id}</td><td>${roleLabel(d.role)}</td>
         <td>${d.provider==='zigbee2mqtt'?this.z2mTelemetryField(d,'availability',this.tr('Stato','Status'),d.availability):statusLabel(d.availability||'unknown')}</td>
         <td>${d.provider==='zigbee2mqtt'?this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),d.battery===null?null:d.battery+'%'):d.battery===null?'—':d.battery+'%'}</td>
