@@ -18,6 +18,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from .providers import discover_providers
 from .z2m_manager import Z2MManager
 from .z2m_store import Z2MConfigStore
+from .z2m_history import Z2MHistory
 from .scan_manager import ScanManager
 from .anomaly_monitor import AnomalyMonitor
 from .multiprovider_anomalies import MultiproviderAnomalies
@@ -511,6 +512,17 @@ async def websocket_multiprovider_anomalies(hass, connection, msg):
     })
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/z2m/history"})
+@websocket_api.async_response
+async def websocket_z2m_history(hass, connection, msg):
+    history = hass.data.get(DOMAIN, {}).get("z2m_history")
+    if history is None:
+        connection.send_error(msg["id"], "not_ready", "Telemetry history unavailable")
+        return
+    connection.send_result(msg["id"], {"rows": history.snapshot(), "limit": history.LIMIT})
+
+
 async def collect_multiprovider_samples(hass, manager):
     """Use only distinct, non-retained recent MQTT samples and ZHA battery states."""
     from homeassistant.helpers import entity_registry as er
@@ -577,6 +589,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, websocket_z2m_networks_status)
         websocket_api.async_register_command(hass, websocket_anomalies)
         websocket_api.async_register_command(hass, websocket_multiprovider_anomalies)
+        websocket_api.async_register_command(hass, websocket_z2m_history)
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
         websocket_api.async_register_command(hass, websocket_read_reporting)
@@ -631,6 +644,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await z2m_manager.close()
         domain_data["z2m_startup_error"] = "network_start_failed"
         logging.getLogger(__name__).warning("Zigbee2MQTT network startup failed")
+    telemetry_history = Z2MHistory(hass)
+    try:
+        await telemetry_history.load()
+    except Exception:
+        logging.getLogger(__name__).warning("Zigbee2MQTT history storage unavailable")
+    else:
+        domain_data["z2m_history"] = telemetry_history
+        async def tick_z2m_history(*_):
+            if domain_data.get("z2m_history") is not telemetry_history:
+                return
+            try:
+                await telemetry_history.collect(z2m_manager.snapshots(), time.time())
+            except Exception:
+                logging.getLogger(__name__).warning("Zigbee2MQTT history collection failed")
+        entry.async_on_unload(async_track_time_interval(hass, tick_z2m_history, timedelta(minutes=5)))
     persistent = MultiproviderAnomalies(hass)
     try:
         await persistent.load()
@@ -661,6 +689,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    telemetry_history = hass.data[DOMAIN].pop("z2m_history", None)
+    if telemetry_history is not None:
+        async with telemetry_history.lock:
+            pass
     persistent = hass.data[DOMAIN].pop("multiprovider_anomalies", None)
     if persistent is not None:
         async with persistent.lock:
