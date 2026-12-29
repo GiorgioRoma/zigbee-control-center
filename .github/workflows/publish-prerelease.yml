@@ -80,10 +80,15 @@ jobs:
         run: |
           set -euo pipefail
           version=$(jq -er '.version' custom_components/zigbee_control_center/manifest.json)
-          [[ "$version" == "1.0.0" || "$version" == "1.1.0-beta.1" ]]
+          [[ "$version" == "1.0.0" || "$version" == "1.1.0-beta.1" || "$version" == "1.1.0" ]]
           tag="v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; no changes made."
+            exit 0
+          fi
+          if [[ "$version" == "1.1.0" ]]; then
+            printf '%s\n' 'Official release authorized by the maintainer. ZHA and experimental read-only Zigbee2MQTT support. Automated validation required; physical-device, Safari and upgrade/rollback acceptance remain unverified. Zigbee2MQTT configuration writes, reporting and OTA excluded.' > /tmp/release-notes.md
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Zigbee Control Center $version" --latest --notes-file /tmp/release-notes.md
             exit 0
           fi
           if [[ "$version" == "1.1.0-beta.1" ]]; then
