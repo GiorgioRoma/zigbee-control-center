@@ -112,7 +112,7 @@ try{
  const sortedNames=async()=>page.evaluate(async tag=>{
    const p=document.querySelector(tag);
    await p.updateComplete;
-   return Array.from(p.shadowRoot.querySelectorAll('.z-table tbody tr td:first-child > button, .z-table tbody tr td:first-child > strong'),el=>el.textContent.trim()).filter(name=>['Empty battery','Full battery','Unknown battery'].includes(name));
+   return Array.from(p.shadowRoot.querySelectorAll('strong'),el=>el.textContent.trim()).filter(name=>['Empty battery','Full battery','Unknown battery'].includes(name));
  },tag);
  assert.deepEqual(await sortedNames(),['Empty battery','Full battery','Unknown battery']);
  await page.getByLabel('Descending',{exact:true}).check();
@@ -182,7 +182,7 @@ try{
  await providerFilter.selectOption('');
  const order=async()=>page.evaluate(async tag=>{
    const p=document.querySelector(tag);await p.updateComplete;
-   return Array.from(p.shadowRoot.querySelectorAll('strong'),el=>el.textContent.trim()).filter(n=>['MQTT demo sensor','Entrance light','Hallway light'].includes(n));
+   return Array.from(p.shadowRoot.querySelectorAll('.z-table tbody tr td:first-child > button, .z-table tbody tr td:first-child > strong'),el=>el.textContent.trim()).filter(n=>['MQTT demo sensor','Entrance light','Hallway light'].includes(n));
  },tag);
  await page.getByLabel('Sort inventory',{exact:true}).selectOption('battery');
  assert.deepEqual(await order(),['MQTT demo sensor','Hallway light','Entrance light']);
