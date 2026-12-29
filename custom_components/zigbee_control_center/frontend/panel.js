@@ -93,7 +93,7 @@ class ZCCPanel extends LitElement {
     this._scanLoop=new VisiblePoll(()=>this.syncScan(),()=>this.scanActive?1000:10000);
     this._inventoryLoop=new VisiblePoll(async()=>{if(!this._hass)return true;await this.loadZhaDevices({silent:true});if(!this._historyLoaded)await this.loadHistory({silent:true});return !this._loadError;},()=>REFRESH_INTERVAL_MS);
     this._z2mLoop=new VisiblePoll(async()=>{
-      if(!['z2m','unified','multiprovider'].includes(this.section)||!this.admin||!this._hass?.callWS)return true;
+      if(!['z2m','unified','multiprovider','multi-battery'].includes(this.section)||!this.admin||!this._hass?.callWS)return true;
       await this.z2mRefreshInventory();
       return !this._z2mInventoryError;
     },()=>30000);
@@ -122,7 +122,7 @@ class ZCCPanel extends LitElement {
           this._zhaAbsent=!providers.zha.configured;
           if(this._zhaAbsent) {
             this._zhaDevices=[]; this._loadError='';
-            if(!wasAbsent || !['multiprovider','unified','z2m','settings'].includes(this.section)) this.section='z2m';
+            if(!wasAbsent || !['multiprovider','unified','z2m','settings','multi-battery'].includes(this.section)) this.section='z2m';
             if(this.section==='z2m'&&!document.hidden)await this.z2mRefreshInventory();
             return;
           }
@@ -603,6 +603,38 @@ class ZCCPanel extends LitElement {
     this.navigate('unified');this.requestUpdate();
   }
 
+  multiBatteryView(data) {
+    const all=unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory);
+    const provider=this._batteryProvider||'';
+    const key=d=>JSON.stringify([d.provider,d.network_id]);
+    const networks=[...new Map(all.filter(d=>!provider||d.provider===provider).map(d=>[key(d),d])).entries()];
+    const network=networks.some(([k])=>k===this._batteryNetwork)?this._batteryNetwork:'';
+    const scoped=all.filter(d=>(!provider||d.provider===provider)&&(!network||key(d)===network));
+    const known=scoped.filter(d=>Number.isFinite(d.battery));
+    const rows=scoped.filter(d=>this._batteryLevel==='low'?Number.isFinite(d.battery)&&d.battery<=20:this._batteryLevel==='unknown'?d.battery===null:Number.isFinite(d.battery))
+      .sort((a,b)=>(a.battery??101)-(b.battery??101)||a.name.localeCompare(b.name)||a.key.localeCompare(b.key));
+    const any=this.tr('Tutti','All');
+    const select=(label,value,choices,change)=>html`<label>${label} <select aria-label=${label} .value=${value} @change=${ev=>{change(ev.target.value);this.requestUpdate();}}>${choices.map(([k,n])=>html`<option value=${k} ?selected=${k===value}>${n}</option>`)}</select></label>`;
+    return html`<cc-ha-card class="cc-card">
+      <h2>${this.tr('Batterie multiprovider','Multiprovider batteries')}</h2>
+      <p class="cc-caption">${this.tr('Valori riportati, non una verifica della connettività. Un valore assente non indica necessariamente una batteria scarica.','Reported values, not connectivity verification. Missing values do not necessarily indicate a low battery.')}</p>
+      <cc-ha-action @click=${()=>this.z2mRefreshInventory()}>${this.tr('Aggiorna inventario MQTT','Refresh MQTT inventory')}</cc-ha-action>
+      ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
+      ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
+      <div class="z-actions">
+        ${select(this.tr('Provider batterie','Battery provider'),provider,[['',any],['zha','ZHA'],['zigbee2mqtt','Zigbee2MQTT']],v=>{this._batteryProvider=v;this._batteryNetwork='';})}
+        ${select(this.tr('Rete batterie','Battery network'),network,[['',any],...networks.map(([k,d])=>[k,d.provider+' · '+d.network_id])],v=>this._batteryNetwork=v)}
+        ${select(this.tr('Livello batteria','Battery level'),this._batteryLevel||'known',[['known',this.tr('Valori noti','Known values')],['low',this.tr('Scariche (≤20%)','Low (≤20%)')],['unknown',this.tr('Valori assenti','Missing values')]],v=>this._batteryLevel=v)}
+      </div>
+      <p>${this.tr('Batterie scariche','Low batteries')}: ${known.filter(d=>d.battery<=20).length} / ${known.length} · ${this.tr('Valori assenti','Missing values')}: ${scoped.length-known.length}</p>
+      <div class="z-alerts">${rows.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.name}</strong><small>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</small>
+        ${d.provider==='zigbee2mqtt'?this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),d.battery===null?null:d.battery+'%'):html`<span>${this.tr('Batteria','Battery')}: ${d.battery===null?'—':d.battery+'%'}</span><small>${this.tr('Freschezza non classificata','Freshness not classified')}</small>`}
+        ${d.battery!==null&&d.battery<=20?html`<small>${this.tr('Batteria scarica riportata','Reported low battery')}</small>`:nothing}
+      </cc-ha-card>`)}</div>
+      ${!rows.length?html`<p>${this.tr('Nessun dispositivo corrispondente','No matching inventory devices')}</p>`:nothing}
+    </cc-ha-card>`;
+  }
+
   multiproviderView(data) {
     const summary=summarizeUnifiedInventory(unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory));
     const t=summary.total;
@@ -778,7 +810,7 @@ class ZCCPanel extends LitElement {
     if (this.section === 'battery') rows.sort((a, b) => (a.battery ?? 101) - (b.battery ?? 101));
     const options = (values, selected) => fragments(values.map(([key, label]) => html`<option value="${e(key)}" ?selected=${Boolean(selected === key)}>${e(label)}</option>`));
     const disabled = !this.admin || this._busy;
-    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['multiprovider', this.tr('Riepilogo multiprovider','Multiprovider summary')], ['unified', this.tr('Inventario unificato','Unified inventory')], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['multiprovider','unified','z2m','settings'].includes(id));
+    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['multi-battery', this.tr('Batterie multiprovider','Multiprovider batteries')], ['multiprovider', this.tr('Riepilogo multiprovider','Multiprovider summary')], ['unified', this.tr('Inventario unificato','Unified inventory')], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['multiprovider','unified','z2m','settings','multi-battery'].includes(id));
     let body = '';
 
     if (this.section === 'overview') {
@@ -802,6 +834,7 @@ class ZCCPanel extends LitElement {
     }
     if (this.section === 'configuration') body = this.configurationOverview(data);
     if (this.section === 'z2m') body = this.z2mInventoryView();
+    if (this.section === 'multi-battery') body = this.multiBatteryView(data);
     if (this.section === 'multiprovider') body = this.multiproviderView(data);
     if (this.section === 'unified') body = this.unifiedInventoryView(data);
     if (this.section === 'settings' && this._zhaAbsent) body = this.z2mSettings();
@@ -840,7 +873,7 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     return html`<cc-table-v320 id="litInventory" .columns=${columns} .rows=${items} .totalCount=${totalCount??items.length} .sort=${key} .descending=${desc} .active=${this.selected} @cc-sort=${ev => { const k = ev.detail.key; this.tableDesc = this.tableSort === k ? !this.tableDesc : false; this.tableSort = k; }} @cc-open=${ev => { this.selected = ev.detail.id; this.detailTab = 'general'; }}></cc-table-v320>`;
   }
 
-  navigate(id) { if(this._zhaAbsent&&!['multiprovider','unified','z2m','settings'].includes(id))return; this.section = id; if(['z2m','unified','multiprovider'].includes(id)&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
+  navigate(id) { if(this._zhaAbsent&&!['multiprovider','unified','z2m','settings','multi-battery'].includes(id))return; this.section = id; if(['z2m','unified','multiprovider','multi-battery'].includes(id)&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
   go(id) { if (!id) return; this.navigate('devices'); this.selected = id; this.detailTab = 'general'; }
   applyFilter(f) { this.navigate('devices'); this.roleFilter = f === 'router' ? 'Router' : ''; this.filter = ['all', 'router'].includes(f) ? '' : f; }
   async removeDevice(d) {
