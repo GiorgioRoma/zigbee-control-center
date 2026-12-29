@@ -80,13 +80,16 @@ jobs:
         run: |
           set -euo pipefail
           version=$(jq -er '.version' custom_components/zigbee_control_center/manifest.json)
-          [[ "$version" == "1.0.0" || "$version" == "1.1.0-beta.1" || "$version" == "1.1.0" || "$version" == "1.1.1" ]]
+          [[ "$version" == "1.0.0" || "$version" == "1.1.0-beta.1" || "$version" == "1.1.0" || "$version" == "1.1.1" || "$version" == "1.1.2" ]]
           tag="v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; no changes made."
             exit 0
           fi
-          if [[ "$version" == "1.1.1" ]]; then
+          if [[ "$version" == "1.1.2" ]]; then
+            printf '%s\n' 'Corrective release: automatic scan dialog, battery sorting, bulk configuration eligibility and diagnostic layout. Real installation acceptance pending.' > /tmp/release-notes.md
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Zigbee Control Center $version" --latest --notes-file /tmp/release-notes.md
+          elif [[ "$version" == "1.1.1" ]]; then
             printf '%s\n' 'Consolidated navigation, provider-aware inventory and battery tables, centralized refresh and contextual topology/history selection. Automated validation required. Physical-device, Safari, visual and upgrade/rollback acceptance remain unverified. Zigbee2MQTT remains experimental and primarily read-only.' > /tmp/release-notes.md
             gh release create "$tag" --target "$GITHUB_SHA" --title "Zigbee Control Center $version" --latest --notes-file /tmp/release-notes.md
             exit 0
