@@ -2,9 +2,9 @@
 
 ![Zigbee Control Center](https://raw.githubusercontent.com/GiorgioRoma/zigbee-control-center/main/custom_components/zigbee_control_center/brand/icon.png)
 
-Home Assistant custom integration · **1.0.0 stable release (native reporting controls require Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2; other stacks fail closed)** · Shared UI 4.11.0 · MIT
+Home Assistant custom integration · **1.1.0-beta.1 development candidate (native reporting controls require Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2; other stacks fail closed)** · Shared UI 4.11.0 · MIT
 
-Monitor ZHA devices, batteries, observed mesh links and LQI history. Zigbee2MQTT is not supported.
+Monitor ZHA and Zigbee2MQTT networks independently or together. Zigbee2MQTT support is experimental and primarily read-only, with explicit network-map requests.
 
 ## Funzionalità / Features
 
@@ -26,7 +26,15 @@ Monitor ZHA devices, batteries, observed mesh links and LQI history. Zigbee2MQTT
 | Centro diagnostico | Riepilogo anomalie, stato delle sorgenti, esportazione JSON aggregata senza identificativi o testi originali degli errori |
 | Interfaccia | Tema Home Assistant, desktop e mobile, dialog condivisi, accesso amministratore |
 
-Zigbee2MQTT non supportato. La conferma dello stato Home Assistant non equivale alla conferma radio. 
+Zigbee2MQTT supportato in beta per inventario, telemetria, anomalie e mappe; configurazione avanzata, reporting e OTA restano esclusi. La conferma dello stato Home Assistant non equivale alla conferma radio. 
+
+## Zigbee2MQTT beta setup / Configurazione
+
+Configure Home Assistant MQTT and a working Zigbee2MQTT bridge. Add Zigbee Control Center, open Settings, load MQTT networks, enter a unique network ID and the exact bridge base topic (for example zigbee2mqtt), and save. ZHA is optional. Do not reuse network IDs for different physical networks or configure overlapping base topics.
+
+Inventory, battery, LQI, availability and last-seen values are reported by MQTT; retained or stale data does not establish live connectivity. Telemetry history samples the latest valid data every five minutes (5,000 samples total). Explicit mesh scans use a 90-second timeout and 120-second per-network cooldown; the archive retains 20 maps total. Notifications are opt-in. No Zigbee2MQTT configuration writes, reporting or OTA are supported.
+
+Back up Home Assistant before upgrading. Keep the stable 1.0.0 release available for rollback. Real bridge, physical-device, Safari and upgrade/rollback acceptance are not yet verified.
 
 ## Install / Installazione
 
