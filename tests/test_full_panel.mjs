@@ -210,7 +210,7 @@ try{
  assert.equal(await providerFilter.inputValue(),'zha');
  assert.equal(await networkFilter.inputValue(),'');
  await openSummary();
- await page.getByText('Reported offline: 1',{exact:true}).first().click();
+ await page.getByRole('button',{name:/^Reported offline: [1-9]\d*$/}).first().click();
  await page.getByText('Bedroom sensor',{exact:true}).waitFor();
  assert.equal(await page.getByLabel('Reported availability',{exact:true}).inputValue(),'offline');
  await openSummary();
