@@ -494,6 +494,21 @@ async def websocket_anomalies(hass,connection,msg):
         connection.send_error(msg["id"],"anomaly_error",str(exc))
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/multiprovider/anomalies"})
+@websocket_api.async_response
+async def websocket_multiprovider_anomalies(hass, connection, msg):
+    monitor = hass.data.get(DOMAIN, {}).get("multiprovider_anomalies")
+    if monitor is None:
+        connection.send_error(msg["id"], "not_ready", "Multiprovider anomaly monitor unavailable")
+        return
+    snapshot = monitor.snapshot()
+    connection.send_result(msg["id"], {
+        "active": snapshot["active"], "history": snapshot["history"],
+        "pending": snapshot["pending"],
+    })
+
+
 async def collect_multiprovider_samples(hass, manager):
     """Use only distinct, non-retained recent MQTT samples and ZHA battery states."""
     from homeassistant.helpers import entity_registry as er
@@ -559,6 +574,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, websocket_z2m_networks_save)
         websocket_api.async_register_command(hass, websocket_z2m_networks_status)
         websocket_api.async_register_command(hass, websocket_anomalies)
+        websocket_api.async_register_command(hass, websocket_multiprovider_anomalies)
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
         websocket_api.async_register_command(hass, websocket_read_reporting)
