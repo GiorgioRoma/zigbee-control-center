@@ -1071,7 +1071,7 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     return html`<cc-table-v320 id="litInventory" .columns=${columns} .rows=${items} .totalCount=${totalCount??items.length} .sort=${key} .descending=${desc} .active=${this.selected} @cc-sort=${ev => { const k = ev.detail.key; this.tableDesc = this.tableSort === k ? !this.tableDesc : false; this.tableSort = k; }} @cc-open=${ev => { this.selected = ev.detail.id; this.detailTab = 'general'; }}></cc-table-v320>`;
   }
 
-  navigate(id) { if(this._zhaAbsent&&!['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history','z2m-mesh'].includes(id))return; this.section = id; if(id==='multi-anomalies')this.loadMultiAnomalies(); if(id==='z2m-history')this.loadZ2mHistory(); if(id==='z2m-mesh')this.loadZ2mMesh(); if(['z2m','unified','multiprovider','multi-battery'].includes(id)&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
+  navigate(id) { if(this._zhaAbsent&&!['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history','z2m-mesh'].includes(id))return; if(id!==this.section&&(id==='battery'||id==='devices')){this.tableSort=id==='battery'?'battery':'name';this.tableDesc=false;} this.section = id; if(id==='multi-anomalies')this.loadMultiAnomalies(); if(id==='z2m-history')this.loadZ2mHistory(); if(id==='z2m-mesh')this.loadZ2mMesh(); if(['z2m','unified','multiprovider','multi-battery'].includes(id)&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
   go(id) { if (!id) return; this.navigate('devices'); this.selected = id; this.detailTab = 'general'; }
   applyFilter(f) { this.navigate('devices'); this.roleFilter = f === 'router' ? 'Router' : ''; this.filter = ['all', 'router'].includes(f) ? '' : f; }
   async removeDevice(d) {
@@ -1114,7 +1114,8 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     if (button.hasAttribute('data-cancel-scan')) { await this.cancelScan(); return; }
     if (button.id === 'scan-auto-config') {
       const raw = await intervalPrompt(this,this._scanState.interval_minutes || 60);
-      if (raw === null || !/^\d+$/.test(raw)) return;
+      if (raw === null) return;
+      if (!/^\d+$/.test(raw) || (Number(raw)!==0 && (Number(raw)<15 || Number(raw)>1440))) {this.notice=this.tr('Intervallo non valido: inserire 0 oppure 15–1440 minuti.','Invalid interval: enter 0 or 15–1440 minutes.');return;}
       try { this._scanState = await this._hass.callWS({type:'zigbee_control_center/scan/configure',enabled:Number(raw)!==0,minutes:Number(raw)||60}); } catch(err) {this.notice=String(err?.message||err);}
       return;
     }
