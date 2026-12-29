@@ -283,7 +283,9 @@ try{
  },tag);
  await page.screenshot({path:resolve(output,'z2m-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  await page.evaluate(async tag=>{const panel=document.querySelector(tag);panel.section='overview';panel.hass={...panel.hass,language:'it'};panel.requestUpdate();await panel.updateComplete;},tag);
- assert.match(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelector('main').innerText,tag),/Inventario e diagnostica/,'Italian locale was not preserved');
+ assert.match(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelector('main').innerText,tag),/Gestione e diagnostica Zigbee/,'Italian locale was not preserved');
+ const navigation=await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelector('.cc-mobile-nav select').options,o=>o.textContent.trim()),tag);
+ assert.deepEqual(navigation,['Panoramica','Dispositivi','Rete Zigbee','Batterie','Storico','Configurazioni','Diagnostica','Impostazioni']);
  assert.deepEqual(errors,[]);await page.close();
  }
  assert.deepEqual(translationErrors,[],'English localization failures');
