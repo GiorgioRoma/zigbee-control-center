@@ -37,7 +37,7 @@ try{
  const z2mCalls=[];
  panel._testZ2mCalls=z2mCalls;
  const z2mResponse=()=>({networks:z2mNetworks.map(n=>({...n})),status:z2mNetworks.map(n=>({network_id:n.network_id,bridge_reported_state:'online',devices:[{name:'MQTT demo sensor',device_id:'0x0011223344556677',battery:0,link_quality:182,availability:'online',telemetry_freshness:{battery:{status:'recent'},link_quality:{status:'stale'},availability:{status:'retained'}}}]}))});
- panel.hass={language:'en',user:{is_admin:true},config:{version:'2026.12.2'},states,areas:{},devices:{},entities:{},callWS:async msg=>['zigbee_control_center/z2m/networks/get','zigbee_control_center/z2m/networks/status'].includes(msg.type)?z2mResponse():msg.type==='zigbee_control_center/z2m/networks/save'?(z2mCalls.push(msg),z2mNetworks=msg.networks.map(n=>({...n})),z2mResponse()):msg.type==='zigbee_control_center/multiprovider/anomalies'?{active:{[JSON.stringify(['zigbee2mqtt','demo','0x0011223344556677','low_battery'])]:{opened_at:100}},history:[{key:JSON.stringify(['zha','default','sensor.battery','low_battery']),time:90,state:'resolved'}],pending:{}}:msg.type.endsWith('/anomalies')?anomalies:msg.type.endsWith('/configuration_history')?journal:responses[msg.type]??{},callService:async()=>{}};
+ panel.hass={language:'en',user:{is_admin:true},config:{version:'2026.12.2'},states,areas:{},devices:{},entities:{},callWS:async msg=>['zigbee_control_center/z2m/networks/get','zigbee_control_center/z2m/networks/status'].includes(msg.type)?z2mResponse():msg.type==='zigbee_control_center/z2m/networks/save'?(z2mCalls.push(msg),z2mNetworks=msg.networks.map(n=>({...n})),z2mResponse()):msg.type==='zigbee_control_center/z2m/topology'?{networks:[{network_id:'demo',busy:false,map:{received_at:100,nodes:[{device_id:'0x0011223344556677',role:'Coordinator'},{device_id:'0x0011223344556688',role:'Router'},{device_id:'0x0011223344556699',role:'EndDevice'}],links:[{source:'0x0011223344556677',target:'0x0011223344556688',link_quality:62}]}},{network_id:'garage',busy:false,map:null}]}:msg.type==='zigbee_control_center/multiprovider/anomalies'?{active:{[JSON.stringify(['zigbee2mqtt','demo','0x0011223344556677','low_battery'])]:{opened_at:100}},history:[{key:JSON.stringify(['zha','default','sensor.battery','low_battery']),time:90,state:'resolved'}],pending:{}}:msg.type.endsWith('/anomalies')?anomalies:msg.type.endsWith('/configuration_history')?journal:responses[msg.type]??{},callService:async()=>{}};
  document.body.append(panel);
  if(n==='tasmota'){panel.data=devices;panel.backups=backups;panel.ota={rows:[]};panel.mqtt={active:true,total:42};}
  else{panel._zhaDevices=zdevices;panel._areas={first:'First floor',second:'Second floor'};panel._scanState=scan;}
@@ -252,6 +252,19 @@ try{
  await page.getByLabel('Anomaly provider',{exact:true}).selectOption('');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Anomaly history horizontal overflow');
  await page.screenshot({path:resolve(output,'multi-anomalies-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
+ await page.evaluate(async tag=>{const p=document.querySelector(tag);p.navigate('z2m-mesh');await p.updateComplete;},tag);
+ await page.getByRole('heading',{name:'Zigbee2MQTT topology',exact:true}).waitFor();
+ await page.getByRole('img',{name:'Reported mesh map',exact:true}).waitFor();
+ await page.getByText('Weak links: 1',{exact:true}).waitFor();
+ await page.getByText('Nodes without reported links: 1',{exact:true}).waitFor();
+ await page.getByLabel('Mesh node',{exact:true}).selectOption('0x0011223344556688');
+ await page.getByText('0x0011223344556677 → 0x0011223344556688 · LQI 62',{exact:true}).last().waitFor();
+ await page.getByLabel('MQTT mesh network',{exact:true}).selectOption('garage');
+ await page.getByText('Map not acquired',{exact:true}).waitFor();
+ await page.getByLabel('MQTT mesh network',{exact:true}).selectOption('demo');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Mesh horizontal overflow');
+ await page.screenshot({path:resolve(output,'z2m-mesh-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
+
 
  await page.evaluate(async tag=>{
    const p=document.querySelector(tag);p.navigate('unified');await p.updateComplete;
@@ -274,5 +287,5 @@ try{
  assert.deepEqual(errors,[]);await page.close();
  }
  assert.deepEqual(translationErrors,[],'English localization failures');
- console.log('PASS all dashboard sections in English; Italian locale preserved; 36 screenshots');
+ console.log('PASS all dashboard sections in English; Italian locale preserved; 40 screenshots');
 }finally{await browser.close();server.close();}
