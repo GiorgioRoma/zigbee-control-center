@@ -621,6 +621,12 @@ class ZCCPanel extends LitElement {
     const network=networks.find(n=>n.network_id===this._z2mMeshNetwork);
     const map=network?.map;
     const nodes=map?.nodes||[], links=map?.links||[];
+    const connected=new Set(links.flatMap(l=>[l.source,l.target]));
+    const isolated=nodes.filter(n=>!connected.has(n.device_id));
+    const weak=links.filter(l=>Number.isFinite(l.link_quality)&&l.link_quality<80);
+    const unknown=links.filter(l=>!Number.isFinite(l.link_quality));
+    const routers=nodes.filter(n=>n.role==='Router');
+    const coordinator=nodes.filter(n=>n.role==='Coordinator');
     const positions=new Map(nodes.map((n,i)=>[n.device_id,{x:160+125*Math.cos(i*2*Math.PI/Math.max(1,nodes.length)),y:160+125*Math.sin(i*2*Math.PI/Math.max(1,nodes.length))}]));
     const selected=nodes.find(n=>n.device_id===this._z2mMeshNode);
     return html`<cc-ha-card class="cc-card"><h2>${this.tr('Topologia Zigbee2MQTT','Zigbee2MQTT topology')}</h2>
@@ -630,6 +636,18 @@ class ZCCPanel extends LitElement {
       ${this._z2mMeshError?html`<p role="alert">${this.tr('Richiesta mappa non riuscita','Map request failed')}</p>`:nothing}
       ${!map?html`<p>${this.tr('Mappa non acquisita','Map not acquired')}</p>`:html`
         <p>${new Date(map.received_at*1000).toLocaleString()} · ${nodes.length} ${this.tr('nodi','nodes')} · ${links.length} ${this.tr('collegamenti','links')}</p>
+        <div class="z-actions">
+          <span>${this.tr('Coordinator','Coordinators')}: ${coordinator.length}</span>
+          <span>${this.tr('Router','Routers')}: ${routers.length}</span>
+          <span>${this.tr('Collegamenti deboli','Weak links')}: ${weak.length}</span>
+          <span>${this.tr('LQI sconosciuto','Unknown LQI')}: ${unknown.length}</span>
+          <span>${this.tr('Nodi senza collegamenti riportati','Nodes without reported links')}: ${isolated.length}</span>
+        </div>
+        <details><summary>${this.tr('Analisi collegamenti','Link analysis')}</summary>
+          ${weak.map(l=>html`<p>${l.source} → ${l.target} · LQI ${l.link_quality}</p>`)}
+          ${isolated.map(n=>html`<p>${n.device_id} · ${this.tr('Nessun collegamento riportato','No reported link')}</p>`)}
+          <p>${this.tr('LQI inferiore a 80: soglia indicativa. Un nodo senza collegamenti riportati non è necessariamente offline.','LQI below 80: indicative threshold. A node without reported links is not necessarily offline.')}</p>
+        </details>
         <svg viewBox="0 0 320 320" style="width:100%;max-height:520px" role="img" aria-label=${this.tr('Mappa mesh riportata','Reported mesh map')}>
           ${links.map(l=>{const a=positions.get(l.source),b=positions.get(l.target);return a&&b?html`<line x1=${a.x} y1=${a.y} x2=${b.x} y2=${b.y} stroke=${l.link_quality==null?'var(--secondary-text-color)':l.link_quality<80?'var(--error-color)':'var(--success-color)'} stroke-width="1.5" opacity=".7"></line>`:nothing;})}
           ${nodes.map(n=>{const p=positions.get(n.device_id);return html`<circle cx=${p.x} cy=${p.y} r=${n.role==='Coordinator'?9:n.role==='Router'?7:5} fill=${n.role==='Coordinator'?'var(--primary-color)':n.role==='Router'?'var(--success-color)':'var(--secondary-text-color)'}><title>${n.device_id} · ${n.role||'?'}</title></circle>`;})}
