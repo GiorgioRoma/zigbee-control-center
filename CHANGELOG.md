@@ -1,6 +1,11 @@
 # Changelog
 
-## 1.1.0-beta.1 — development candidate, not yet published
+## 1.1.0 — official release
+
+- Maintainer-authorized promotion of 1.1.0-beta.1; physical bridge, Safari and upgrade/rollback acceptance remain pending.
+- Zigbee2MQTT support remains experimental and primarily read-only.
+
+## 1.1.0-beta.1 — published prerelease
 
 - Experimental ZHA and Zigbee2MQTT coexistence, MQTT-only setup, independent network identities and unified inventory.
 - MQTT telemetry freshness, battery dashboard, persistent anomaly observations and opt-in notifications.
