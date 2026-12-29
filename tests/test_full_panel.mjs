@@ -49,6 +49,13 @@ try{
  const result=await page.evaluate(tag=>{const p=document.querySelector(tag),s=p.shadowRoot;return {heading:s.querySelector('h1')?.textContent,section:s.querySelector('main')?.dataset.section,overflow:document.documentElement.scrollWidth>innerWidth+2,body:s.querySelector('main')?.innerText||''};},tag);
  assert.ok(result.heading, 'panel heading missing');assert.equal(result.section,section);assert.equal(result.overflow,false,section+' horizontal overflow');
  if(section==='diagnostics')assert.ok(result.body.includes('Anomaly monitoring'),'maintenance panel missing');
+ if(section==='diagnostics'){
+   const disclosure=await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelectorAll('details')).filter(d=>['Scan log','Technical information'].includes(d.querySelector('summary')?.textContent.trim())).map(d=>({label:d.querySelector('summary').textContent.trim(),open:d.open})),tag);
+   assert.deepEqual(disclosure,[{label:'Scan log',open:false},{label:'Technical information',open:false}]);
+   await page.getByText('Technical information',{exact:true}).click();
+   assert.ok(await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelectorAll('details')).some(d=>d.open&&d.querySelector('summary')?.textContent.trim()==='Technical information'),tag));
+   await page.getByText('Technical information',{exact:true}).click();
+ }
  // Inspect visible text, including nested open shadow roots. Do not alter rendered content.
  const visibleText=await page.evaluate(()=>{const out=[];function visit(el){if(el.nodeType===3){if(el.parentElement&&el.textContent.trim())out.push(el.textContent.trim());return;}if(el.nodeType!==1&&el.nodeType!==11)return;if(el.nodeType===1){const style=getComputedStyle(el);if(el.hidden||style.display==='none'||style.visibility==='hidden'||['SCRIPT','STYLE','TEMPLATE'].includes(el.tagName))return;}if(el.shadowRoot)visit(el.shadowRoot);for(const child of el.childNodes)visit(child);}visit(document.body);return out.join(' ');});
  try{assert.doesNotMatch(visibleText,/\b(?:Dispositivi|Dispositivo|Panoramica|Impostazioni|Diagnostica|Configurazioni|Configurazione|Storico|Aggiorna|Aggiornamento|Protetti|Protetto|Protezione|Segnale debole|Segnale non rilevato|Gestione dispositivi|Tutti gli stati|Esporta|Sezione|Anomalie rilevate|Stato delle sorgenti|Nessun|Nessuna|Scansione|Batterie basse|Batteria bassa|In corso|In coda|Da verificare|Completato|Fallito|Annullato|Ultimo backup|Piano [12]|Rete elettrica|ore|giorni|campioni|nodi|collegamenti|debole|salvato|Telemetria|Riconnessione|Pausa|Salvataggio|Antirimbalzo|relè|Modalità|sottoscritti|senza BSSID|in errore|continuo|completa|interrogati|Rilevati|Archivio persistente)\b/i,section+' contains untranslated labels: '+visibleText);}catch(e){translationErrors.push(section+' '+w+' '+(dark?'dark':'light')+': '+e.message);continue;}
@@ -108,6 +115,7 @@ try{
    p.requestUpdate();await p.updateComplete;
  },tag);
  await page.getByText('Empty battery',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelectorAll('.z-table tbody tr').length,tag),3,'MQTT inventory must use one row per device');
  await page.getByLabel('Sort by',{exact:true}).selectOption('battery');
  const sortedNames=async()=>page.evaluate(async tag=>{
    const p=document.querySelector(tag);
