@@ -190,6 +190,34 @@ try{
  assert.deepEqual(await order(),['Entrance light','Hallway light','MQTT demo sensor']);
  await page.getByLabel('Inventory descending',{exact:true}).uncheck();
  await page.getByLabel('Sort inventory',{exact:true}).selectOption('name');
+ // Dashboard drill-down uses the same provider/network identities as inventory.
+ const openSummary=async()=>{await page.evaluate(async tag=>{
+   const p=document.querySelector(tag);p.navigate('multiprovider');await p.updateComplete;
+ },tag);await page.getByRole('heading',{name:'Multiprovider summary',exact:true}).waitFor();};
+ await openSummary();
+ await page.getByText('Zigbee2MQTT · demo',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Multiprovider dashboard horizontal overflow');
+ assert.ok(await page.getByRole('img').filter({hasText:''}).count());
+ await page.screenshot({path:resolve(output,'multiprovider-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
+ await page.getByText('Open network devices',{exact:true}).last().click();
+ await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
+ assert.equal(await providerFilter.inputValue(),'zigbee2mqtt');
+ assert.equal(await networkFilter.inputValue(),JSON.stringify(['zigbee2mqtt','demo']));
+ assert.equal(await page.getByText('Entrance light',{exact:true}).count(),0);
+ await openSummary();
+ await page.getByText('Open provider devices',{exact:true}).first().click();
+ await page.getByText('Entrance light',{exact:true}).waitFor();
+ assert.equal(await providerFilter.inputValue(),'zha');
+ assert.equal(await networkFilter.inputValue(),'');
+ await openSummary();
+ await page.getByText('Reported offline: 1',{exact:true}).first().click();
+ await page.getByText('Bedroom sensor',{exact:true}).waitFor();
+ assert.equal(await page.getByLabel('Reported availability',{exact:true}).inputValue(),'offline');
+ await openSummary();
+ await page.getByText('Open full inventory',{exact:true}).click();
+ await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
+ assert.equal(await providerFilter.inputValue(),'');
+ assert.equal(await page.getByLabel('Reported availability',{exact:true}).inputValue(),'');
  await page.screenshot({path:resolve(output,'unified-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  await page.evaluate(async tag=>{
    const p=document.querySelector(tag);
@@ -207,5 +235,5 @@ try{
  assert.deepEqual(errors,[]);await page.close();
  }
  assert.deepEqual(translationErrors,[],'English localization failures');
- console.log('PASS all dashboard sections in English; Italian locale preserved; 24 screenshots');
+ console.log('PASS all dashboard sections in English; Italian locale preserved; 28 screenshots');
 }finally{await browser.close();server.close();}
