@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.1.1 — development candidate
+
+- Consolidate navigation into eight sections for ZHA and coexistence; hide unsupported ZHA configuration in MQTT-only mode.
+- Preserve native ZHA-only inventory and battery views; use unified tables and provider-aware counters when MQTT networks are configured.
+- Discover configured MQTT networks on inventory load and synchronize settings changes.
+- Contextual provider selection for topology and history; retain provider-specific operations and anomaly history.
+- Centralize inventory refresh and preserve original ZHA detail identifiers.
+- Automated Chromium and responsive validation passed for the UI changes; physical bridge, Safari, visual acceptance and upgrade/rollback remain unverified.
+- Zigbee2MQTT remains experimental and primarily read-only.
+
 ## 1.1.0 — official release
 
 - Maintainer-authorized promotion of 1.1.0-beta.1; physical bridge, Safari and upgrade/rollback acceptance remain pending.
