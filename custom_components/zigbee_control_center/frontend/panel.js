@@ -500,12 +500,12 @@ class ZCCPanel extends LitElement {
  }
  configurationOverview(data) {
    const rows=data.devices.filter(d=>this.configurationEntities(d).length);
-   const candidates=rows.flatMap(d=>this.configurationEntities(d).map(item=>({d,item}))).filter(({item})=>item.state);
+   const candidates=rows.flatMap(d=>this.configurationEntities(d).map(item=>({d,item}))).filter(({d,item})=>d.status==='online'&&item.state&&!['unknown','unavailable'].includes(item.state.state));
    const signature=({d,item})=>JSON.stringify([d.manufacturer,d.model,item.id.split('.')[0],item.registry?.translation_key||item.registry?.original_name||item.id,item.state.attributes?.min,item.state.attributes?.max,item.state.attributes?.step,item.state.attributes?.options]);
    const groups=new Map();
    for(const row of candidates){const key=signature(row);if(!groups.has(key))groups.set(key,[]);groups.get(key).push(row);}
    const compatible=[...groups].filter(([,rs])=>rs.length>1);
-   const key=this._batchKey||compatible[0]?.[0], matches=groups.get(key)||[];
+   const key=compatible.some(([k])=>k===this._batchKey)?this._batchKey:compatible[0]?.[0], matches=groups.get(key)||[];
    const selected=matches.filter(({d,item})=>this._batchSelected?.has(item.id)&&d.status==='online');
    return html`<cc-ha-card class="cc-card"><h2>Configurazioni dispositivi</h2><p class="cc-caption">Dispositivi con parametri esposti da ZHA: ${rows.length}</p>${rows.map(d=>html`<div class="z-setting"><span>${d.name} · ${this.configurationEntities(d).length} parametri</span><button @click=${()=>{this.go(d.id);this.detailTab='configuration';}}>Configura</button></div>`)}</cc-ha-card>
    <cc-ha-card class="cc-card"><h2>Configurazione multipla</h2><p class="cc-caption">Solo entità con stesso produttore, modello, parametro e vincoli. I dispositivi offline sono esclusi.</p>
@@ -995,7 +995,7 @@ class ZCCPanel extends LitElement {
     const primary=g=>(this._zhaAbsent||mqttConfigured)&&['overview','devices','battery'].includes(g[0])?g[2]:this._zhaAbsent&&g.length>2?g[2]:g[0];
     const tabs=groups.filter(g=>!this._zhaAbsent||g.length>2||g[0]==='settings').map(g=>[primary(g),g[1]]);
     const activeTab=activeGroup?primary(activeGroup):this.section;
-    const subnav=activeGroup&&['mesh','history','diagnostics'].includes(activeGroup[0])&&!this._zhaAbsent&&(mqttConfigured||activeGroup[0]==='diagnostics')?html`<div class="cc-tools" style="margin:8px 0"><label>${activeGroup[0]==='diagnostics'?this.tr('Vista','View'):this.tr('Provider','Provider')} <select aria-label=${this.tr('Vista della sezione','Section view')} .value=${this.section} @change=${ev=>this.navigate(ev.target.value)}><option value=${activeGroup[0]}>ZHA</option><option value=${activeGroup[2]}>${activeGroup[0]==='diagnostics'?this.tr('Storico anomalie','Anomaly history'):'Zigbee2MQTT'}</option></select></label></div>`:nothing;
+    const subnav=activeGroup&&['mesh','history','diagnostics'].includes(activeGroup[0])&&!this._zhaAbsent&&(mqttConfigured||activeGroup[0]==='diagnostics')?html`<div class="cc-tools" style="margin:8px 0"><label>${activeGroup[0]==='diagnostics'?this.tr('Vista','View'):this.tr('Provider','Provider')} <select aria-label=${this.tr('Vista della sezione','Section view')} .value=${this.section} @change=${ev=>this.navigate(ev.target.value)}><option value=${activeGroup[0]} ?selected=${this.section===activeGroup[0]}>${activeGroup[0]==='diagnostics'?this.tr('Centro diagnostico','Diagnostic center'):'ZHA'}</option><option value=${activeGroup[2]} ?selected=${this.section===activeGroup[2]}>${activeGroup[0]==='diagnostics'?this.tr('Storico anomalie','Anomaly history'):'Zigbee2MQTT'}</option></select></label></div>`:nothing;
 
     let body = '';
 
