@@ -267,7 +267,8 @@ class ZCCPanel extends LitElement {
   }
   diagnosticSummary(){
     const r=this.supportSummary();
-    return html`<cc-ha-card class="cc-card"><h2>Centro diagnostico</h2><p class="cc-caption">Report aggregato, senza nomi, indirizzi, identificativi o testi di errore.</p>${group('Anomalie rilevate',[['Offline',r.devices.offline],['LQI non disponibile',r.devices.signal_missing],['Batterie ≤ 20%',r.devices.battery_low],['Scansioni fallite',r.scans.results.failed],['Configurazioni non confermate',r.configuration.available?r.configuration.results.unconfirmed:'Non acquisito']])}${group('Stato delle sorgenti',[['Inventario',r.errors.inventory?'Errore rilevato':'Nessun errore segnalato'],['Scansioni',r.errors.scan?'Errore rilevato':'Nessun errore segnalato'],['Storico configurazioni',r.configuration.available?'Disponibile':'Non acquisito o in errore']])}</cc-ha-card>`;
+    const compact=(title,items)=>html`<h3>${title}</h3><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:8px">${items.map(([label,value])=>html`<div style="border:1px solid var(--divider-color);border-radius:8px;padding:12px"><div class="cc-caption">${label}</div><strong>${value}</strong></div>`)}</div>`;
+    return html`<cc-ha-card class="cc-card"><h2>Centro diagnostico</h2><p class="cc-caption">Report aggregato, senza nomi, indirizzi, identificativi o testi di errore.</p>${compact('Anomalie rilevate',[['Offline',r.devices.offline],['LQI non disponibile',r.devices.signal_missing],['Batterie ≤ 20%',r.devices.battery_low],['Scansioni fallite',r.scans.results.failed],['Configurazioni non confermate',r.configuration.available?r.configuration.results.unconfirmed:'Non acquisito']])}${compact('Stato delle sorgenti',[['Inventario',r.errors.inventory?'Errore rilevato':'Nessun errore segnalato'],['Scansioni',r.errors.scan?'Errore rilevato':'Nessun errore segnalato'],['Storico configurazioni',r.configuration.available?'Disponibile':'Non acquisito o in errore']])}</cc-ha-card>`;
   }
   scanLog() {
     const state = this._scanState || {};
@@ -1001,7 +1002,7 @@ class ZCCPanel extends LitElement {
 
     if (this.section === 'overview') {
       const priority = d => d.status === 'offline' ? 0 : d.battery != null && d.battery <= 20 ? 1 : d.lqi != null && d.lqi < 80 ? 2 : 3;
-      const alerts = [...data.alerts].sort((a,b)=>priority(a)-priority(b)||a.name.localeCompare(b.name,'it'));
+      const alerts = [...data.alerts].sort((a,b)=>priority(a)-priority(b)||(priority(a)===1?a.battery-b.battery:priority(a)===2?a.lqi-b.lqi:0)||a.name.localeCompare(b.name,'it'));
       body = html`<cc-ha-card class="cc-card"><div class="z-head"><h2>${this.tr('Priorità di intervento','Priority issues')}</h2><cc-ha-action data-filter="alert">Tutte (${alerts.length})</cc-ha-action></div><div class="z-priority-list">${alerts.length ? alerts.slice(0,6).map(d=>{
         const offline=d.status==='offline', low=d.battery!=null&&d.battery<=20, weak=d.lqi!=null&&d.lqi<80;
         const icon=offline?'mdi:close-circle-outline':low?'mdi:battery-low':weak?'mdi:signal-cellular-outline':d.stale?'mdi:clock-outline':'mdi:alert-outline';
