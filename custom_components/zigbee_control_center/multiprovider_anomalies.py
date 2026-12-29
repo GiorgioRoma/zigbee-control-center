@@ -10,22 +10,30 @@ class MultiproviderAnomalies:
     def __init__(self, hass):
         self.store = Store(hass, 1, "zigbee_control_center.multiprovider_anomalies", private=True)
         self.lock = asyncio.Lock()
-        self.state = {"active": {}, "pending": {}, "history": [], "last_samples": {}}
+        self.state = {"active": {}, "pending": {}, "history": [], "last_samples": {}, "notify": False}
 
     async def load(self):
         async with self.lock:
             data = await self.store.async_load()
             if data is not None:
                 if not isinstance(data, dict) or any(
-                    not isinstance(data.get(k), type(v)) for k, v in self.state.items()
+                    not isinstance(data.get(k, False) if k == 'notify' else data.get(k), type(v)) for k, v in self.state.items()
                 ):
                     raise ValueError("Invalid anomaly storage")
                 self.state = deepcopy(data)
+                self.state.setdefault('notify', False)
 
     def snapshot(self):
         return deepcopy(self.state)
 
-    async def observe(self, observations, now):
+    async def configure_notifications(self, enabled):
+        async with self.lock:
+            state = deepcopy(self.state)
+            state["notify"] = enabled is True
+            await self.store.async_save(state)
+            self.state = state
+
+    async def observe(self, observations, now, on_transition=None):
         """Mapping key -> (sample timestamp, True/False/None).
 
         Callers must supply fresh independent samples; None is unknown.
@@ -35,6 +43,7 @@ class MultiproviderAnomalies:
             state = deepcopy(self.state)
             active, pending = state["active"], state["pending"]
             history, last = state["history"], state["last_samples"]
+            transitions = []
             for key in set(pending) - set(observations):
                 pending.pop(key)
             for key, (sample, present) in observations.items():
@@ -61,9 +70,14 @@ class MultiproviderAnomalies:
                     active[key] = {"opened_at": now, "last_seen": now}
                 else:
                     active.pop(key, None)
-                history.append({"key": key, "time": now, "state": "opened" if present else "resolved"})
+                event = {"key": key, "time": now, "state": "opened" if present else "resolved"}
+                history.append(event)
+                transitions.append(event)
             state["history"] = history[-200:]
             if state != self.state:
                 await self.store.async_save(state)
                 self.state = state
+            if state["notify"] and on_transition is not None:
+                for event in transitions:
+                    await on_transition(deepcopy(event))
             return self.snapshot()
