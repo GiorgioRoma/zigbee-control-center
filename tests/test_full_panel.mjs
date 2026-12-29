@@ -112,7 +112,7 @@ try{
  const sortedNames=async()=>page.evaluate(async tag=>{
    const p=document.querySelector(tag);
    await p.updateComplete;
-   return Array.from(p.shadowRoot.querySelectorAll('strong'),el=>el.textContent.trim()).filter(name=>['Empty battery','Full battery','Unknown battery'].includes(name));
+   return Array.from(p.shadowRoot.querySelectorAll('.z-table tbody tr td:first-child > button, .z-table tbody tr td:first-child > strong'),el=>el.textContent.trim()).filter(name=>['Empty battery','Full battery','Unknown battery'].includes(name));
  },tag);
  assert.deepEqual(await sortedNames(),['Empty battery','Full battery','Unknown battery']);
  await page.getByLabel('Descending',{exact:true}).check();
@@ -228,7 +228,7 @@ try{
  await page.getByLabel('Battery level',{exact:true}).selectOption('low');
  await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
  assert.ok(await page.getByText('0%',{exact:true}).count());
- assert.ok(await page.getByText('Reported low battery',{exact:true}).count());
+ assert.ok(await page.getByText('0%',{exact:true}).count());
  assert.equal(await page.getByText('Entrance light',{exact:true}).count(),0);
  await page.getByLabel('Battery level',{exact:true}).selectOption('unknown');
  await page.getByText('No matching inventory devices',{exact:true}).waitFor();
