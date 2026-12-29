@@ -603,11 +603,11 @@ class ZCCPanel extends LitElement {
     this.navigate('unified');this.requestUpdate();
   }
 
-  async loadMultiAnomalies() {
+  async loadMultiAnomalies(notify) {
     if(!this.admin||this._multiAnomalyBusy)return;
     this._multiAnomalyBusy=true;this.requestUpdate();
     try{
-      this._multiAnomalyData=await boundedRead(this._hass.callWS({type:'zigbee_control_center/multiprovider/anomalies'}));
+      this._multiAnomalyData=await boundedRead(this._hass.callWS({type:'zigbee_control_center/multiprovider/anomalies',...(typeof notify==='boolean'?{notify}:{})}));
       this._multiAnomalyError=false;
     }catch{this._multiAnomalyError=true;}
     finally{this._multiAnomalyBusy=false;this.requestUpdate();}
@@ -624,6 +624,7 @@ class ZCCPanel extends LitElement {
       <cc-ha-action ?disabled=${this._multiAnomalyBusy} @click=${()=>this.loadMultiAnomalies()}>${this.tr('Aggiorna storico','Refresh history')}</cc-ha-action>
       ${this._multiAnomalyError?html`<p role="alert">${this.tr('Storico non disponibile','History unavailable')}</p>`:nothing}
       ${!data?html`<p>${this.tr('Storico non ancora acquisito','History not yet loaded')}</p>`:nothing}
+      ${data&&typeof data.notify==='boolean'?html`<label><input type="checkbox" .checked=${data.notify} ?disabled=${this._multiAnomalyBusy} @change=${ev=>this.loadMultiAnomalies(ev.target.checked)}> ${this.tr('Notifiche anomalie confermate','Confirmed anomaly notifications')}</label>`:nothing}
       <div class="z-actions">
         ${select(this.tr('Provider anomalie','Anomaly provider'),this._multiAnomalyProvider||'',[['',this.tr('Tutti','All')],['zha','ZHA'],['zigbee2mqtt','Zigbee2MQTT']],v=>this._multiAnomalyProvider=v)}
         ${select(this.tr('Stato anomalia','Anomaly state'),this._multiAnomalyState||'',[['',this.tr('Tutti','All')],['active',this.tr('Attiva','Active')],['opened',this.tr('Aperta','Opened')],['resolved',this.tr('Risolta','Resolved')]],v=>this._multiAnomalyState=v)}
