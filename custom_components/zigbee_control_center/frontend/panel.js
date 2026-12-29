@@ -1112,8 +1112,6 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     if (button.id === 'detail-refresh') { await this.loadZhaDevices(); return; }
     if (button.hasAttribute('data-cancel-scan')) { await this.cancelScan(); return; }
     if (button.id === 'scan-auto-config') {
-      const enabled = await confirmPrompt(this, 'OK: attiva scansione automatica. Annulla: non modificare.');
-      if (!enabled) return;
       const raw = await intervalPrompt(this,this._scanState.interval_minutes || 60);
       if (raw === null || !/^\d+$/.test(raw)) return;
       try { this._scanState = await this._hass.callWS({type:'zigbee_control_center/scan/configure',enabled:Number(raw)!==0,minutes:Number(raw)||60}); } catch(err) {this.notice=String(err?.message||err);}
