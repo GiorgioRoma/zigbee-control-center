@@ -29,6 +29,15 @@ class Z2MManager:
     def snapshots(self):
         return [adapter.snapshot() for adapter in self._networks.values()]
 
+    def topology_snapshots(self):
+        return [adapter.topology_snapshot() for adapter in self._networks.values()]
+
+    async def request_topology(self, network_id):
+        adapter = self._networks.get(network_id)
+        if adapter is None:
+            raise ValueError("Unknown network")
+        return await adapter.request_topology()
+
     async def close(self):
         async with self._lock:
             for network_id in list(self._networks):
