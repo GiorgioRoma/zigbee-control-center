@@ -57,3 +57,22 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         await monitor.observe({a: (3, True)}, 3)
         self.assertEqual(set(monitor.snapshot()["active"]), {b})
         self.assertEqual(monitor.snapshot()["pending"][a]["count"], 1)
+
+    async def test_opt_in_notifications_only_on_transitions(self):
+        monitor = module.MultiproviderAnomalies(None)
+        events = []
+        async def notify(event):
+            events.append(event)
+        await monitor.observe({"a": (1, True)}, 1, notify)
+        await monitor.observe({"a": (2, True)}, 2, notify)
+        self.assertEqual(events, [])
+        await monitor.configure_notifications(True)
+        await monitor.observe({"a": (3, True)}, 3, notify)
+        await monitor.observe({"a": (4, False)}, 4, notify)
+        await monitor.observe({"a": (5, False)}, 5, notify)
+        await monitor.observe({"a": (6, False)}, 6, notify)
+        self.assertEqual([e["state"] for e in events], ["resolved"])
+        await monitor.observe({"a": (7, True)}, 7, notify)
+        await monitor.observe({"a": (8, True)}, 8, notify)
+        await monitor.observe({"a": (9, True)}, 9, notify)
+        self.assertEqual([e["state"] for e in events], ["resolved", "opened"])
