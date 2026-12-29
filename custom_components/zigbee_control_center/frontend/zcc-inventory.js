@@ -293,3 +293,23 @@ export function summarizeUnifiedInventory(rows) {
     zigbee2mqtt:summarize(devices.filter(d=>d.provider==='zigbee2mqtt'))},
     networks:[...groups.values()].map(g=>({provider:g.provider,network_id:g.network_id,...summarize(g.devices)}))};
 }
+
+
+/** Read-only observations, not confirmed faults or notification events. */
+export function unifiedAnomalies(rows) {
+  const result=[];
+  for(const d of array(rows)){
+    if(!d||!d.key||!['zha','zigbee2mqtt'].includes(d.provider))continue;
+    const add=(kind,value,field)=>result.push({key:JSON.stringify([d.key,kind]),device_key:d.key,provider:d.provider,network_id:d.network_id,device_id:d.device_id,name:d.name,kind,value,
+      freshness:d.provider==='zigbee2mqtt'?(d.telemetry_freshness?.[field]?.status||'unknown'):'unclassified'});
+    if(Number.isFinite(d.battery)&&d.battery>=0&&d.battery<=20)add('low_battery',d.battery,'battery');
+    if(Number.isFinite(d.link_quality)&&d.link_quality>=0&&d.link_quality<80)add('low_lqi',d.link_quality,'link_quality');
+    if(d.availability==='offline')add('reported_offline','offline','availability');
+    if(d.provider==='zigbee2mqtt'){
+      for(const field of ['battery','link_quality','availability']){
+        if(d.telemetry_freshness?.[field]?.status==='stale')add('stale_'+field,null,field);
+      }
+    }
+  }
+  return result;
+}
