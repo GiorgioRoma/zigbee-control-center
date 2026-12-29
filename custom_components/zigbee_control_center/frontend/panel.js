@@ -616,6 +616,42 @@ class ZCCPanel extends LitElement {
     finally{this._z2mMeshBusy=false;this.requestUpdate();}
   }
 
+  async loadMeshEvolution() {
+    const network=this._z2mMeshNetwork;
+    if(!this.admin||!network||this._meshEvolutionBusy)return;
+    this._meshEvolutionBusy=true;this._meshEvolutionError=false;this.requestUpdate();
+    try{
+      const data=await boundedRead(this._hass.callWS({type:'zigbee_control_center/z2m/topology/history',network_id:network}));
+      if(!Array.isArray(data.maps))throw Error('Invalid archive');
+      this._meshEvolution={network,maps:data.maps};this._meshOld=Math.max(0,data.maps.length-2);this._meshNew=Math.max(0,data.maps.length-1);
+    }catch{this._meshEvolutionError=true;}
+    finally{this._meshEvolutionBusy=false;this.requestUpdate();}
+  }
+
+  meshEvolutionView() {
+    const maps=this._meshEvolution?.network===this._z2mMeshNetwork?this._meshEvolution.maps:[];
+    const old=maps[this._meshOld],current=maps[this._meshNew];
+    const ids=m=>new Set(m.nodes.map(n=>n.device_id));
+    const edges=m=>{const out=new Map();for(const l of m.links){const k=JSON.stringify([l.source,l.target]);out.set(k,[...(out.get(k)||[]),l.link_quality]);}return out;};
+    const difference=(a,b)=>[...a].filter(k=>!b.has(k));
+    const selector=(label,index,change)=>html`<label>${label}<select aria-label=${label} .value=${String(index)} @change=${e=>{change(Number(e.target.value));this.requestUpdate();}}>${maps.map((m,i)=>html`<option value=${i} ?selected=${i===index}>${new Date(m.received_at*1000).toLocaleString()}</option>`)}</select></label>`;
+    const list=(label,items)=>html`<details><summary>${label}: ${items.length}</summary>${items.map(x=>html`<p>${x}</p>`)}</details>`;
+    let comparison=nothing;
+    if(old&&current&&this._meshOld<this._meshNew){
+      const a=ids(old),b=ids(current),x=edges(old),y=edges(current);
+      const changed=[...x.keys()].filter(k=>x.get(k).length===1&&y.get(k)?.length===1&&Number.isFinite(x.get(k)[0])&&Number.isFinite(y.get(k)[0])&&x.get(k)[0]!==y.get(k)[0]).map(k=>JSON.parse(k).join(' → ')+' · '+x.get(k)[0]+' → '+y.get(k)[0]);
+      comparison=html`${list(this.tr('Nuovi nodi','Added nodes'),difference(b,a))}
+      ${list(this.tr('Nodi non più riportati','Nodes no longer reported'),difference(a,b))}
+      ${list(this.tr('Nuovi collegamenti','Added links'),difference(y.keys(),x).map(k=>JSON.parse(k).join(' → ')))}
+      ${list(this.tr('Collegamenti non più riportati','Links no longer reported'),difference(x.keys(),y).map(k=>JSON.parse(k).join(' → ')))}
+      ${list(this.tr('Variazioni LQI','LQI changes'),changed)}`;
+    }
+    return html`<section><h3>Mesh Evolution</h3><cc-ha-action ?disabled=${this._meshEvolutionBusy||!this._z2mMeshNetwork} @click=${()=>this.loadMeshEvolution()}>${this.tr('Carica storico mappe','Load map history')}</cc-ha-action>
+    ${this._meshEvolutionError?html`<p role="alert">${this.tr('Storico non disponibile','History unavailable')}</p>`:nothing}
+    ${maps.length<2?html`<p>${this.tr('Servono almeno due mappe archiviate','At least two archived maps required')}</p>`:html`${selector(this.tr('Mappa precedente','Earlier map'),this._meshOld,v=>this._meshOld=v)}${selector(this.tr('Mappa successiva','Later map'),this._meshNew,v=>this._meshNew=v)}${this._meshOld>=this._meshNew?html`<p>${this.tr('Selezionare mappe in ordine temporale','Select maps in chronological order')}</p>`:comparison}`}
+    <p>${this.tr('Differenze osservate, non guasti confermati.','Observed differences, not confirmed faults.')}</p></section>`;
+  }
+
   z2mMeshView() {
     const networks=this._z2mMeshNetworks||[];
     const network=networks.find(n=>n.network_id===this._z2mMeshNetwork);
@@ -655,6 +691,7 @@ class ZCCPanel extends LitElement {
         <label>${this.tr('Nodo mesh','Mesh node')}<select aria-label=${this.tr('Nodo mesh','Mesh node')} .value=${this._z2mMeshNode||''} @change=${ev=>{this._z2mMeshNode=ev.target.value;this.requestUpdate();}}><option value="">—</option>${nodes.map(n=>html`<option value=${n.device_id}>${n.device_id} · ${n.role||'?'}</option>`)}</select></label>
         ${selected?html`<p><strong>${selected.device_id}</strong> · ${selected.role||'?'}</p>${links.filter(l=>l.source===selected.device_id||l.target===selected.device_id).map(l=>html`<p>${l.source} → ${l.target} · LQI ${l.link_quality??'—'}</p>`)}`:nothing}
         <p>${this.tr('Mappa riportata, non verifica della connettività in tempo reale.','Reported map, not live connectivity verification.')}</p>`}
+      ${this.meshEvolutionView()}
     </cc-ha-card>`;
   }
 
