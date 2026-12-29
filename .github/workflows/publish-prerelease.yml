@@ -1,4 +1,4 @@
-name: Publish HACS stable release
+name: Publish validated HACS release
 on:
   push:
     branches: [main]
@@ -80,11 +80,15 @@ jobs:
         run: |
           set -euo pipefail
           version=$(jq -er '.version' custom_components/zigbee_control_center/manifest.json)
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]]
-          [[ "$version" == "1.0.0" ]]
+          [[ "$version" == "1.0.0" || "$version" == "1.1.0-beta.1" ]]
           tag="v$version"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo "Release already exists; no changes made."
+            exit 0
+          fi
+          if [[ "$version" == "1.1.0-beta.1" ]]; then
+            printf '%s\n' 'Experimental ZHA and Zigbee2MQTT support. Automated validation passed. Physical bridge, Safari and upgrade/rollback acceptance remain pending. Zigbee2MQTT configuration writes, reporting and OTA are excluded.' > /tmp/release-notes.md
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Zigbee Control Center $version" --prerelease --latest=false --notes-file /tmp/release-notes.md
             exit 0
           fi
           printf '%s\n' 'First stable release, based on the validated RC19. See README and CHANGELOG for features, dependencies and English screenshots. Physical-device acceptance and Safari testing remain unverified; existing radio stack version guards remain enforced.' > /tmp/release-notes.md
