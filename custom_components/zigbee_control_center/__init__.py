@@ -20,6 +20,8 @@ from .z2m_manager import Z2MManager
 from .z2m_store import Z2MConfigStore
 from .scan_manager import ScanManager
 from .anomaly_monitor import AnomalyMonitor
+from .multiprovider_anomalies import MultiproviderAnomalies
+import json
 from datetime import timedelta
 from homeassistant.helpers.event import async_track_time_interval
 from .history_store import ZigbeeHistoryStore
@@ -492,6 +494,40 @@ async def websocket_anomalies(hass,connection,msg):
         connection.send_error(msg["id"],"anomaly_error",str(exc))
 
 
+async def collect_multiprovider_samples(hass, manager):
+    """Use only distinct, non-retained recent MQTT samples and ZHA battery states."""
+    from homeassistant.helpers import entity_registry as er
+    observations = {}
+    def add(provider, network, device, kind, sample, present):
+        key = json.dumps([provider, network, device, kind], separators=(",", ":"))
+        observations[key] = (sample, present)
+    for network in manager.snapshots():
+        for device in network.get("devices") or []:
+            for field, kind, predicate in (
+                ("battery", "low_battery", lambda v: v <= 20),
+                ("link_quality", "low_lqi", lambda v: v < 80),
+                ("availability", "reported_offline", lambda v: v == "offline"),
+            ):
+                meta = device.get("telemetry_metadata", {}).get(field, {})
+                fresh = device.get("telemetry_freshness", {}).get(field, {}).get("status")
+                value = device.get(field)
+                if fresh == "recent" and meta.get("retained") is False and value is not None:
+                    add("zigbee2mqtt", network["network_id"], device["device_id"], kind, meta["received_at"], predicate(value))
+    for entity in er.async_get(hass).entities.values():
+        if entity.platform != "zha" or entity.disabled_by:
+            continue
+        state = hass.states.get(entity.entity_id)
+        if state is None or state.attributes.get("device_class") != "battery":
+            continue
+        try:
+            value = float(state.state)
+        except (ValueError, TypeError):
+            continue
+        if 0 <= value <= 100:
+            add("zha", "default", entity.entity_id, "low_battery", state.last_updated.timestamp(), value <= 20)
+    return observations
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Register the panel and initialize independent persistent history."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -577,10 +613,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await z2m_manager.close()
         domain_data["z2m_startup_error"] = "network_start_failed"
         logging.getLogger(__name__).warning("Zigbee2MQTT network startup failed")
+    persistent = MultiproviderAnomalies(hass)
+    try:
+        await persistent.load()
+    except Exception:
+        logging.getLogger(__name__).warning("Multiprovider anomaly storage unavailable")
+    else:
+        domain_data["multiprovider_anomalies"] = persistent
+        async def tick_multiprovider(*_):
+            if domain_data.get("multiprovider_anomalies") is not persistent:
+                return
+            try:
+                await persistent.observe(await collect_multiprovider_samples(hass, z2m_manager), time.time())
+            except Exception:
+                logging.getLogger(__name__).warning("Multiprovider anomaly collection failed")
+        entry.async_on_unload(async_track_time_interval(hass, tick_multiprovider, timedelta(minutes=5)))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    persistent = hass.data[DOMAIN].pop("multiprovider_anomalies", None)
+    if persistent is not None:
+        async with persistent.lock:
+            pass
     z2m_manager = hass.data[DOMAIN].pop("z2m_manager", None)
     if z2m_manager is not None:
         await z2m_manager.close()
