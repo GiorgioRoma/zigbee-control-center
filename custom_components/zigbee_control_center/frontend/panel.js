@@ -813,8 +813,8 @@ class ZCCPanel extends LitElement {
     const anomalyLabels={low_battery:this.tr('Batteria scarica riportata','Reported low battery'),low_lqi:this.tr('LQI basso riportato','Reported low LQI'),reported_offline:this.tr('Offline riportato','Reported offline'),stale_battery:this.tr('Batteria: dato obsoleto','Battery: stale data'),stale_link_quality:this.tr('LQI: dato obsoleto','LQI: stale data'),stale_availability:this.tr('Disponibilità: dato obsoleto','Availability: stale data')};
     const freshnessLabels={recent:this.tr('Recente','Recent'),stale:this.tr('Obsoleto','Stale'),retained:'MQTT retained',unknown:this.tr('Sconosciuto','Unknown'),unclassified:this.tr('Non classificato','Unclassified')};
     const observations=(items)=>html`<p>${this.tr('Osservazioni','Observations')}: ${items.length}</p>
-      <div class="z-alerts">${items.map(a=>html`<div><strong>${a.name}</strong> · ${anomalyLabels[a.kind]} ${a.value===null?'':a.kind==='low_battery'?a.value+'%':a.kind==='low_lqi'?a.value:''}
-      <small> · ${a.provider} · ${a.network_id} · ${freshnessLabels[a.freshness]||freshnessLabels.unknown}</small></div>`)}</div>`;
+      <div class="z-alerts">${items.map(a=>html`<div class="z-setting"><strong>${a.name}</strong><span>${anomalyLabels[a.kind]} ${a.value===null?'':a.kind==='low_battery'?a.value+'%':a.kind==='low_lqi'?a.value:''}
+      <small> · ${a.provider} · ${a.network_id} · ${freshnessLabels[a.freshness]||freshnessLabels.unknown}</small></span></div>`)}</div>`;
     const t=summary.total;
     const availabilityGroups=[['online',this.tr('Online riportati','Reported online'),'var(--cc-success)'],['offline',this.tr('Offline riportati','Reported offline'),'var(--cc-error)'],['partial',this.tr('Parziali','Partial'),'var(--cc-warning)'],['unknown',this.tr('Sconosciuti','Unknown'),'var(--cc-muted)']];
     const distribution=(d,provider='',network='')=>html`
@@ -838,7 +838,6 @@ class ZCCPanel extends LitElement {
       ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
       ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
       <p>${this.tr('Reti con dispositivi','Networks with devices')}: <b>${summary.networks.length}</b></p>
-      ${stats(t)}
       ${distribution(t)}
       <cc-ha-action @click=${()=>this.openUnifiedInventory()}>${this.tr('Apri inventario completo','Open full inventory')}</cc-ha-action>
       <p>Coordinator: ${t.coordinator} · Router: ${t.router} · EndDevice: ${t.end_device} · ${this.tr('Ruolo sconosciuto','Unknown role')}: ${t.unknown_role}</p>
@@ -851,7 +850,7 @@ class ZCCPanel extends LitElement {
       <h3>Provider</h3>
       <div class="z-alerts">${Object.entries(summary.providers).map(([provider,d])=>html`<cc-ha-card class="cc-card"><strong>${provider==='zha'?'ZHA':'Zigbee2MQTT'}</strong>${stats(d)}${distribution(d,provider)}<cc-ha-action @click=${()=>this.openUnifiedInventory(provider)}>${this.tr('Apri dispositivi provider','Open provider devices')}</cc-ha-action></cc-ha-card>`)}</div>
       <h3>${this.tr('Reti con dispositivi','Networks with devices')}</h3>
-      <div class="z-alerts">${summary.networks.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</strong>${stats(d)}${distribution(d,d.provider,d.network_id)}${observations(anomalies.filter(a=>a.provider===d.provider&&a.network_id===d.network_id))}<cc-ha-action @click=${()=>this.openUnifiedInventory(d.provider,d.network_id)}>${this.tr('Apri dispositivi rete','Open network devices')}</cc-ha-action></cc-ha-card>`)}</div>
+      <div class="z-alerts">${summary.networks.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</strong>${stats(d)}${distribution(d,d.provider,d.network_id)}<cc-ha-action @click=${()=>this.openUnifiedInventory(d.provider,d.network_id)}>${this.tr('Apri dispositivi rete','Open network devices')}</cc-ha-action></cc-ha-card>`)}</div>
     </cc-ha-card>`;
   }
 
