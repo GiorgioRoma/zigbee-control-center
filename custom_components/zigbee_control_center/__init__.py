@@ -15,8 +15,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.exceptions import ConfigEntryNotReady
 
+from .providers import discover_providers
+from .z2m_manager import Z2MManager
+from .z2m_store import Z2MConfigStore
+from .z2m_history import Z2MHistory
+from .z2m_topology_history import TopologyHistory
+from .z2m_topology import compare_topology
 from .scan_manager import ScanManager
 from .anomaly_monitor import AnomalyMonitor
+from .multiprovider_anomalies import MultiproviderAnomalies
+import json
 from datetime import timedelta
 from homeassistant.helpers.event import async_track_time_interval
 from .history_store import ZigbeeHistoryStore
@@ -25,8 +33,81 @@ from .native_reporting_adapter import (configure_reporting, read_reporting, reso
 DOMAIN = "zigbee_control_center"
 PANEL_PATH = "zigbee-control-center-native"
 LEGACY_PANEL_PATH = "zigbee-control-center"
-ASSET_PREFIX = "/zcc-assets-v100"
+ASSET_PREFIX = "/zcc-assets-v1101"
 LEGACY_HISTORY_ENTITY = "sensor.zigbee_monitor_inventory"
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/providers"})
+@websocket_api.async_response
+async def websocket_providers(hass, connection, msg):
+    """Expose prerequisite status without probing or changing radio networks."""
+    result = discover_providers(hass.config_entries)
+    data = hass.data.get(DOMAIN, {})
+    manager = data.get("z2m_manager")
+    result["zigbee2mqtt"]["networks"] = manager.snapshots() if manager else []
+    result["zigbee2mqtt"]["startup_error"] = data.get("z2m_startup_error")
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/z2m/networks/get"})
+@websocket_api.async_response
+async def websocket_z2m_networks_get(hass, connection, msg):
+    data = hass.data.get(DOMAIN, {})
+    if not data.get("z2m_manager"):
+        connection.send_error(msg["id"], "not_ready", "Z2M manager not ready")
+        return
+    try:
+        networks = await data["z2m_store"].load()
+    except Exception:
+        connection.send_error(msg["id"], "storage_error", "Unable to load network configuration")
+        return
+    connection.send_result(msg["id"], {
+        "networks": [{"network_id": n.network_id, "base_topic": n.base_topic} for n in networks],
+        "status": data["z2m_manager"].snapshots(),
+        "startup_error": data.get("z2m_startup_error"),
+    })
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/z2m/networks/save",
+    probatio.Required("networks"): list,
+})
+@websocket_api.async_response
+async def websocket_z2m_networks_save(hass, connection, msg):
+    data = hass.data.get(DOMAIN, {})
+    manager = data.get("z2m_manager")
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Z2M manager not ready")
+        return
+    if msg["networks"] and not hass.config_entries.async_entries("mqtt"):
+        connection.send_error(msg["id"], "mqtt_not_configured", "MQTT integration required")
+        return
+    try:
+        snapshots = await manager.replace(msg["networks"], data["z2m_store"])
+    except ValueError:
+        connection.send_error(msg["id"], "invalid_configuration", "Invalid network configuration")
+        return
+    except Exception:
+        connection.send_error(msg["id"], "update_failed", "Unable to update network configuration")
+        return
+    data["z2m_startup_error"] = None
+    connection.send_result(msg["id"], {"status": snapshots})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/z2m/networks/status"})
+@websocket_api.async_response
+async def websocket_z2m_networks_status(hass, connection, msg):
+    data = hass.data.get(DOMAIN, {})
+    manager = data.get("z2m_manager")
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Z2M manager not ready")
+        return
+    connection.send_result(msg["id"], {"status": manager.snapshots(),
+                                      "startup_error": data.get("z2m_startup_error")})
 
 
 def _history_store(hass: HomeAssistant) -> ZigbeeHistoryStore:
@@ -196,6 +277,9 @@ async def websocket_read_reporting(hass, connection, msg):
 @websocket_api.async_response
 async def websocket_scan_configure(hass, connection, msg):
     try:
+        if msg["enabled"] and not hass.config_entries.async_entries("zha"):
+            connection.send_error(msg["id"], "scan_unavailable", "ZHA not configured")
+            return
         manager = hass.data[DOMAIN]["scan_manager"]
         entry = hass.data[DOMAIN]["entry"]
         await manager.configure(msg["enabled"], msg["minutes"])
@@ -413,6 +497,126 @@ async def websocket_anomalies(hass,connection,msg):
         connection.send_error(msg["id"],"anomaly_error",str(exc))
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/multiprovider/anomalies", probatio.Optional("notify"): bool})
+@websocket_api.async_response
+async def websocket_multiprovider_anomalies(hass, connection, msg):
+    monitor = hass.data.get(DOMAIN, {}).get("multiprovider_anomalies")
+    if monitor is None:
+        connection.send_error(msg["id"], "not_ready", "Multiprovider anomaly monitor unavailable")
+        return
+    if "notify" in msg:
+        await monitor.configure_notifications(msg["notify"])
+    snapshot = monitor.snapshot()
+    connection.send_result(msg["id"], {
+        "active": snapshot["active"], "history": snapshot["history"],
+        "pending": snapshot["pending"], "notify": snapshot["notify"],
+    })
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/z2m/history"})
+@websocket_api.async_response
+async def websocket_z2m_history(hass, connection, msg):
+    history = hass.data.get(DOMAIN, {}).get("z2m_history")
+    if history is None:
+        connection.send_error(msg["id"], "not_ready", "Telemetry history unavailable")
+        return
+    connection.send_result(msg["id"], {"rows": history.snapshot(), "limit": history.LIMIT})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/z2m/topology"})
+@websocket_api.async_response
+async def websocket_z2m_topology(hass, connection, msg):
+    manager = hass.data.get(DOMAIN, {}).get("z2m_manager")
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Z2M manager unavailable")
+        return
+    connection.send_result(msg["id"], {"networks": manager.topology_snapshots()})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/z2m/topology/scan",
+    probatio.Required("network_id"): str,
+})
+@websocket_api.async_response
+async def websocket_z2m_topology_scan(hass, connection, msg):
+    manager = hass.data.get(DOMAIN, {}).get("z2m_manager")
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Z2M manager unavailable")
+        return
+    try:
+        result = await manager.request_topology(msg["network_id"])
+        archive = hass.data.get(DOMAIN, {}).get("z2m_topology_history")
+        if archive is not None:
+            try:
+                await archive.append(result)
+            except Exception:
+                logging.getLogger(__name__).warning("Topology archive save failed")
+    except TimeoutError:
+        connection.send_error(msg["id"], "scan_timeout", "Network map request timed out")
+    except RuntimeError:
+        connection.send_error(msg["id"], "scan_unavailable", "Network unavailable, busy or cooling down")
+    except ValueError:
+        connection.send_error(msg["id"], "invalid_map", "Unknown network or invalid map response")
+    except Exception:
+        connection.send_error(msg["id"], "scan_failed", "Network map request failed")
+    else:
+        connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/z2m/topology/history",
+    probatio.Required("network_id"): str,
+})
+@websocket_api.async_response
+async def websocket_z2m_topology_history(hass, connection, msg):
+    archive = hass.data.get(DOMAIN, {}).get("z2m_topology_history")
+    if archive is None:
+        connection.send_error(msg["id"], "not_ready", "Topology archive unavailable")
+        return
+    maps = archive.snapshot(msg["network_id"])
+    connection.send_result(msg["id"], {"maps": maps, "limit": archive.LIMIT,
+        "comparison": compare_topology(maps[-2], maps[-1]) if len(maps) >= 2 else None})
+
+
+async def collect_multiprovider_samples(hass, manager):
+    """Use only distinct, non-retained recent MQTT samples and ZHA battery states."""
+    from homeassistant.helpers import entity_registry as er
+    observations = {}
+    def add(provider, network, device, kind, sample, present):
+        key = json.dumps([provider, network, device, kind], separators=(",", ":"))
+        observations[key] = (sample, present)
+    for network in manager.snapshots():
+        for device in network.get("devices") or []:
+            for field, kind, predicate in (
+                ("battery", "low_battery", lambda v: v <= 20),
+                ("link_quality", "low_lqi", lambda v: v < 80),
+                ("availability", "reported_offline", lambda v: v == "offline"),
+            ):
+                meta = device.get("telemetry_metadata", {}).get(field, {})
+                fresh = device.get("telemetry_freshness", {}).get(field, {}).get("status")
+                value = device.get(field)
+                if fresh == "recent" and meta.get("retained") is False and value is not None:
+                    add("zigbee2mqtt", network["network_id"], device["device_id"], kind, meta["received_at"], predicate(value))
+    for entity in er.async_get(hass).entities.values():
+        if entity.platform != "zha" or entity.disabled_by:
+            continue
+        state = hass.states.get(entity.entity_id)
+        if state is None or state.attributes.get("device_class") != "battery":
+            continue
+        try:
+            value = float(state.state)
+        except (ValueError, TypeError):
+            continue
+        if 0 <= value <= 100:
+            add("zha", "default", entity.entity_id, "low_battery", state.last_updated.timestamp(), value <= 20)
+    return observations
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Register the panel and initialize independent persistent history."""
     domain_data = hass.data.setdefault(DOMAIN, {})
@@ -433,13 +637,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await monitor.load()
     entry.async_on_unload(async_track_time_interval(hass,monitor.tick,timedelta(minutes=5)))
     try:
-        await manager.configure(entry.options.get("auto_scan", False), entry.options.get("scan_minutes", 60))
+        await manager.configure(bool(hass.config_entries.async_entries("zha")) and entry.options.get("auto_scan", False), entry.options.get("scan_minutes", 60))
     except Exception as exc:
         manager.schedule_error = str(exc)
         logging.getLogger(__name__).warning("Scansione automatica non avviata: %s", exc)
 
     if not domain_data.get("websocket_registered"):
+        websocket_api.async_register_command(hass, websocket_providers)
+        websocket_api.async_register_command(hass, websocket_z2m_networks_get)
+        websocket_api.async_register_command(hass, websocket_z2m_networks_save)
+        websocket_api.async_register_command(hass, websocket_z2m_networks_status)
         websocket_api.async_register_command(hass, websocket_anomalies)
+        websocket_api.async_register_command(hass, websocket_multiprovider_anomalies)
+        websocket_api.async_register_command(hass, websocket_z2m_history)
+        websocket_api.async_register_command(hass, websocket_z2m_topology)
+        websocket_api.async_register_command(hass, websocket_z2m_topology_scan)
+        websocket_api.async_register_command(hass, websocket_z2m_topology_history)
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
         websocket_api.async_register_command(hass, websocket_read_reporting)
@@ -454,7 +667,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, websocket_history_append)
         domain_data["websocket_registered"] = True
 
-    if not domain_data.get("static_v100"):
+    if not domain_data.get("static_v1101"):
         folder = Path(__file__).parent / "frontend"
         assets = [
             "panel.js", "zcc-inventory.js", "zha-adapter.js", "cc-ui.js",
@@ -464,7 +677,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             StaticPathConfig(f"{ASSET_PREFIX}/{name}", str(folder / name), False)
             for name in assets
         ])
-        domain_data["static_v100"] = True
+        domain_data["static_v1101"] = True
 
     # Remove both known previous routes before registering the single canonical panel.
     frontend.async_remove_panel(hass, LEGACY_PANEL_PATH)
@@ -473,17 +686,94 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=PANEL_PATH,
-        webcomponent_name="zcc-panel-v100",
+        webcomponent_name="zcc-panel-v1101",
         sidebar_title="Zigbee Control Center",
         sidebar_icon="mdi:zigbee",
         module_url=f"{ASSET_PREFIX}/panel.js",
         require_admin=True,
         config={},
     )
+    z2m_manager = domain_data["z2m_manager"] = Z2MManager(hass)
+    domain_data["z2m_store"] = Z2MConfigStore(hass)
+    domain_data["z2m_startup_error"] = None
+    try:
+        networks = await domain_data["z2m_store"].load()
+        if networks and not hass.config_entries.async_entries("mqtt"):
+            domain_data["z2m_startup_error"] = "mqtt_not_configured"
+        else:
+            for network in networks:
+                await z2m_manager.add(network.network_id, network.base_topic)
+    except Exception:
+        await z2m_manager.close()
+        domain_data["z2m_startup_error"] = "network_start_failed"
+        logging.getLogger(__name__).warning("Zigbee2MQTT network startup failed")
+    topology_history = TopologyHistory(hass)
+    try:
+        await topology_history.load()
+    except Exception:
+        logging.getLogger(__name__).warning("Topology archive unavailable")
+    else:
+        domain_data["z2m_topology_history"] = topology_history
+    telemetry_history = Z2MHistory(hass)
+    try:
+        await telemetry_history.load()
+    except Exception:
+        logging.getLogger(__name__).warning("Zigbee2MQTT history storage unavailable")
+    else:
+        domain_data["z2m_history"] = telemetry_history
+        async def tick_z2m_history(*_):
+            if domain_data.get("z2m_history") is not telemetry_history:
+                return
+            try:
+                await telemetry_history.collect(z2m_manager.snapshots(), time.time())
+            except Exception:
+                logging.getLogger(__name__).warning("Zigbee2MQTT history collection failed")
+        entry.async_on_unload(async_track_time_interval(hass, tick_z2m_history, timedelta(minutes=5)))
+    persistent = MultiproviderAnomalies(hass)
+    try:
+        await persistent.load()
+    except Exception:
+        logging.getLogger(__name__).warning("Multiprovider anomaly storage unavailable")
+    else:
+        domain_data["multiprovider_anomalies"] = persistent
+        async def tick_multiprovider(*_):
+            if domain_data.get("multiprovider_anomalies") is not persistent:
+                return
+            try:
+                async def notify_transition(event):
+                    import hashlib
+                    notification_id = DOMAIN + "_multi_" + hashlib.sha256(event["key"].encode()).hexdigest()[:24]
+                    if event["state"] == "resolved":
+                        await hass.services.async_call("persistent_notification", "dismiss", {"notification_id": notification_id}, blocking=True)
+                    else:
+                        await hass.services.async_call("persistent_notification", "create", {
+                            "notification_id": notification_id,
+                            "title": "Zigbee Control Center",
+                            "message": event["key"] + ": confirmed observation",
+                        }, blocking=True)
+                await persistent.observe(await collect_multiprovider_samples(hass, z2m_manager), time.time(), notify_transition)
+            except Exception:
+                logging.getLogger(__name__).warning("Multiprovider anomaly collection failed")
+        entry.async_on_unload(async_track_time_interval(hass, tick_multiprovider, timedelta(minutes=5)))
     return True
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    topology_history = hass.data[DOMAIN].pop("z2m_topology_history", None)
+    if topology_history is not None:
+        async with topology_history.lock:
+            pass
+    telemetry_history = hass.data[DOMAIN].pop("z2m_history", None)
+    if telemetry_history is not None:
+        async with telemetry_history.lock:
+            pass
+    persistent = hass.data[DOMAIN].pop("multiprovider_anomalies", None)
+    if persistent is not None:
+        async with persistent.lock:
+            pass
+    z2m_manager = hass.data[DOMAIN].pop("z2m_manager", None)
+    if z2m_manager is not None:
+        await z2m_manager.close()
     await hass.data[DOMAIN]["anomaly_monitor"].close()
     await hass.data[DOMAIN]["scan_manager"].close()
     frontend.async_remove_panel(hass, PANEL_PATH)

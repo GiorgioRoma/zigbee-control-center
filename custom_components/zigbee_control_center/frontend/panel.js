@@ -4,7 +4,7 @@ import {supportReport,downloadReport} from './cc-support.js';
 import './cc-lit-advanced.js';
 import { LitElement, html, nothing, unsafeCSS } from './cc-lit-runtime.js';
 import { uiCss, displayText as e, menuMarkup, toggleMenu, metric, UI_VERSION, fragments ,searchField,nativeSurfaceCss,syncDetailDialog,detailClosed,finalResponsiveCss,ux3Css,mobile4Css,mobileNavCss,mobileFilterCss,mobileDetailCss,haTheme4Css,detail41Css,inventory41Css,polish41Css,polish42Css,areaDisplay,technicalLabel,durationDisplay,deviceIcon,registeredDeviceEntities,diagnosticTable,confirmPrompt,finishPrompt,promptMarkup,loadingIndicator,statusNotice,detailHeader,intervalPrompt,VisiblePoll,boundedRead} from './cc-ui.js';
-import { inventory, samples, statusLabel, roleLabel, fmt } from './zcc-inventory.js';
+import { inventory, unifiedInventory, summarizeUnifiedInventory, unifiedAnomalies, samples, statusLabel, roleLabel, fmt } from './zcc-inventory.js';
 import { fetchZhaSnapshot, requestTopologyScan, topologySignature, ZHA_API_COMPATIBILITY, fetchDeviceClusters, fetchClusterAttributes, readClusterAttribute, reconfigureZhaDevice } from './zha-adapter.js';
 
 const HISTORY_GET = 'zigbee_control_center/history/get';
@@ -92,13 +92,18 @@ class ZCCPanel extends LitElement {
     super.connectedCallback();
     this._scanLoop=new VisiblePoll(()=>this.syncScan(),()=>this.scanActive?1000:10000);
     this._inventoryLoop=new VisiblePoll(async()=>{if(!this._hass)return true;await this.loadZhaDevices({silent:true});if(!this._historyLoaded)await this.loadHistory({silent:true});return !this._loadError;},()=>REFRESH_INTERVAL_MS);
-    this._scanLoop.start();this._inventoryLoop.start();
+    this._z2mLoop=new VisiblePoll(async()=>{
+      if(!['z2m','unified','multiprovider','multi-battery'].includes(this.section)||!this.admin||!this._hass?.callWS)return true;
+      await this.z2mRefreshInventory();
+      return !this._z2mInventoryError;
+    },()=>30000);
+    this._scanLoop.start();this._inventoryLoop.start();this._z2mLoop.start();
     if(this._hass&&!document.hidden)this.loadHistory({silent:true});
   }
   disconnectedCallback() {
     finishPrompt(this,false);
     super.disconnectedCallback();
-    this._scanLoop?.stop();this._inventoryLoop?.stop();if(this._zclReconfigureTimer)clearTimeout(this._zclReconfigureTimer);this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;
+    this._scanLoop?.stop();this._inventoryLoop?.stop();this._z2mLoop?.stop();if(this._zclReconfigureTimer)clearTimeout(this._zclReconfigureTimer);this._zclReconfigureUnsubscribe?.();this._zclReconfigureUnsubscribe=null;
     if (this._topologyTask) window.clearTimeout(this._topologyTask);
     this._topologyTask = null;
   }
@@ -110,6 +115,18 @@ class ZCCPanel extends LitElement {
     if (!silent) this.notice = 'Lettura inventario direttamente da ZHA…';
     this._loadPromise = (async () => {
       try {
+        let providers;
+        try { providers=await boundedRead(this._hass.callWS({type:'zigbee_control_center/providers'})); } catch (_) { /* Older backend: retain ZHA behavior. */ }
+        if (typeof providers?.zha?.configured==='boolean') {
+          const wasAbsent=this._zhaAbsent;
+          this._zhaAbsent=!providers.zha.configured;
+          if(this._zhaAbsent) {
+            this._zhaDevices=[]; this._loadError='';
+            if(!wasAbsent || !['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history','z2m-mesh'].includes(this.section)) this.section='z2m';
+            if(this.section==='z2m'&&!document.hidden)await this.z2mRefreshInventory();
+            return;
+          }
+        }
         const snapshot = await boundedRead(fetchZhaSnapshot(this._hass));
         await this.loadEntityRegistry();
         if(!this.isConnected)return;
@@ -171,7 +188,7 @@ class ZCCPanel extends LitElement {
 
   get scanActive() { return !!this._scanState?.active; }
   async syncScan() {
-    if (!this.admin || !this._hass?.callWS || this._syncing) return;
+    if (this._zhaAbsent || !this.admin || !this._hass?.callWS || this._syncing) return;
     this._syncing = true;
     const revision = this._scanRevision || 0;
     try {
@@ -543,6 +560,421 @@ class ZCCPanel extends LitElement {
     return html`<cc-ha-card class="cc-card"><h2>Distribuzione terminali</h2><div class="cc-table-wrap">${diagnosticTable(["Coordinatore / router", "Terminali collegati", "Rotte attive", "Vicini"],(fragments(routers.map(d => [html`<cc-ha-action @click=${()=>this.go(d.id)}>${e(d.name)}</cc-ha-action>`,html`${d.children.length}`,html`${e(d.routes)}`,html`${d.neighbors.length}`]))))}</div></cc-ha-card>`;
   }
 
+  async z2mLoad(save=false) {
+    if (!this.admin || this._z2mBusy || !this._hass?.callWS) return;
+    this._z2mBusy=true; this._z2mError=''; this.requestUpdate();
+    try {
+      if(save) await this._hass.callWS({type:'zigbee_control_center/z2m/networks/save',networks:this._z2mDraft.map(n=>({...n}))});
+      const result=await this._hass.callWS({type:'zigbee_control_center/z2m/networks/get'});
+      this._z2mDraft=result.networks.map(n=>({...n}));
+      this._z2mStatus=result.status;
+      this._z2mError=result.startup_error||'';
+    } catch (_) { this._z2mError=this.tr('Operazione non confermata. Ricaricare la configurazione.','Operation not confirmed. Reload configuration.'); }
+    finally { this._z2mBusy=false; this.requestUpdate(); }
+  }
+
+  async z2mRefreshInventory() {
+    if (!this.admin || this._z2mInventoryBusy || !this._hass?.callWS) return;
+    this._z2mInventoryBusy=true; this.requestUpdate();
+    try {
+      const result=await boundedRead(this._hass.callWS({type:'zigbee_control_center/z2m/networks/status'}));
+      if(!Array.isArray(result.status))throw Error('Invalid inventory response');
+      if(!this.isConnected)return;
+      this._z2mInventory=result.status;
+      this._z2mInventoryError=result.startup_error||'';
+    } catch (_) {
+      this._z2mInventoryError=this.tr('Lettura inventario non riuscita','Inventory read failed');
+    } finally { this._z2mInventoryBusy=false; this.requestUpdate(); }
+  }
+
+  z2mTelemetryField(device, field, label, value) {
+    const status=device.telemetry_freshness?.[field]?.status;
+    const labels={recent:this.tr('Recente','Recent'),stale:this.tr('Obsoleto','Stale'),
+      retained:this.tr('Retained MQTT','MQTT retained'),unknown:this.tr('Sconosciuto','Unknown')};
+    return html`<div class="z-setting"><span>${label}: <strong>${value ?? '—'}</strong></span>
+      <small>${labels[status] || labels.unknown}</small></div>`;
+  }
+
+  openUnifiedInventory(provider='',network='',availability='') {
+    this._unifiedProvider=provider;
+    this._unifiedNetwork=network?JSON.stringify([provider,network]):'';
+    this._unifiedAvailability=availability;
+    this._unifiedRole='';this._unifiedSearch='';
+    this.navigate('unified');this.requestUpdate();
+  }
+
+  async loadZ2mMesh(scan=false) {
+    if(!this.admin||this._z2mMeshBusy)return;
+    this._z2mMeshBusy=true;this._z2mMeshError=false;this.requestUpdate();
+    try{
+      if(scan&&this._z2mMeshNetwork)await this._hass.callWS({type:'zigbee_control_center/z2m/topology/scan',network_id:this._z2mMeshNetwork});
+      const result=await boundedRead(this._hass.callWS({type:'zigbee_control_center/z2m/topology'}));
+      if(!Array.isArray(result.networks))throw Error('Invalid topology');
+      this._z2mMeshNetworks=result.networks;
+      if(!result.networks.some(n=>n.network_id===this._z2mMeshNetwork))this._z2mMeshNetwork=result.networks[0]?.network_id||'';
+    }catch{this._z2mMeshError=true;}
+    finally{this._z2mMeshBusy=false;this.requestUpdate();}
+  }
+
+  async loadMeshEvolution() {
+    const network=this._z2mMeshNetwork;
+    if(!this.admin||!network||this._meshEvolutionBusy)return;
+    this._meshEvolutionBusy=true;this._meshEvolutionError=false;this.requestUpdate();
+    try{
+      const data=await boundedRead(this._hass.callWS({type:'zigbee_control_center/z2m/topology/history',network_id:network}));
+      if(!Array.isArray(data.maps))throw Error('Invalid archive');
+      this._meshEvolution={network,maps:data.maps};this._meshOld=Math.max(0,data.maps.length-2);this._meshNew=Math.max(0,data.maps.length-1);
+    }catch{this._meshEvolutionError=true;}
+    finally{this._meshEvolutionBusy=false;this.requestUpdate();}
+  }
+
+  meshEvolutionView() {
+    const maps=this._meshEvolution&&this._meshEvolution.network===this._z2mMeshNetwork?this._meshEvolution.maps:[];
+    const old=maps[this._meshOld],current=maps[this._meshNew];
+    const ids=m=>new Set(m.nodes.map(n=>n.device_id));
+    const edges=m=>{const out=new Map();for(const l of m.links){const k=JSON.stringify([l.source,l.target]);out.set(k,[...(out.get(k)||[]),l.link_quality]);}return out;};
+    const difference=(a,b)=>[...a].filter(k=>!b.has(k));
+    const selector=(label,index,change)=>html`<label>${label}<select aria-label=${label} .value=${String(index)} @change=${e=>{change(Number(e.target.value));this.requestUpdate();}}>${maps.map((m,i)=>html`<option value=${i} ?selected=${i===index}>${new Date(m.received_at*1000).toLocaleString()}</option>`)}</select></label>`;
+    const list=(label,items)=>html`<details><summary>${label}: ${items.length}</summary>${items.map(x=>html`<p>${x}</p>`)}</details>`;
+    let comparison=nothing;
+    if(old&&current&&this._meshOld<this._meshNew){
+      const a=ids(old),b=ids(current),x=edges(old),y=edges(current);
+      const changed=[...x.keys()].filter(k=>x.get(k).length===1&&y.get(k)?.length===1&&Number.isFinite(x.get(k)[0])&&Number.isFinite(y.get(k)[0])&&x.get(k)[0]!==y.get(k)[0]).map(k=>JSON.parse(k).join(' → ')+' · '+x.get(k)[0]+' → '+y.get(k)[0]);
+      comparison=html`${list(this.tr('Nuovi nodi','Added nodes'),difference(b,a))}
+      ${list(this.tr('Nodi non più riportati','Nodes no longer reported'),difference(a,b))}
+      ${list(this.tr('Nuovi collegamenti','Added links'),difference(y.keys(),x).map(k=>JSON.parse(k).join(' → ')))}
+      ${list(this.tr('Collegamenti non più riportati','Links no longer reported'),difference(x.keys(),y).map(k=>JSON.parse(k).join(' → ')))}
+      ${list(this.tr('Variazioni LQI','LQI changes'),changed)}`;
+    }
+    return html`<section><h3>Mesh Evolution</h3><cc-ha-action ?disabled=${this._meshEvolutionBusy||!this._z2mMeshNetwork} @click=${()=>this.loadMeshEvolution()}>${this.tr('Carica storico mappe','Load map history')}</cc-ha-action>
+    ${this._meshEvolutionError?html`<p role="alert">${this.tr('Storico non disponibile','History unavailable')}</p>`:nothing}
+    ${maps.length<2?html`<p>${this.tr('Servono almeno due mappe archiviate','At least two archived maps required')}</p>`:html`${selector(this.tr('Mappa precedente','Earlier map'),this._meshOld,v=>this._meshOld=v)}${selector(this.tr('Mappa successiva','Later map'),this._meshNew,v=>this._meshNew=v)}${this._meshOld>=this._meshNew?html`<p>${this.tr('Selezionare mappe in ordine temporale','Select maps in chronological order')}</p>`:comparison}`}
+    <p>${this.tr('Differenze osservate, non guasti confermati.','Observed differences, not confirmed faults.')}</p></section>`;
+  }
+
+  z2mMeshView() {
+    const networks=this._z2mMeshNetworks||[];
+    const network=networks.find(n=>n.network_id===this._z2mMeshNetwork);
+    const map=network?.map;
+    const nodes=map?.nodes||[], links=map?.links||[];
+    const connected=new Set(links.flatMap(l=>[l.source,l.target]));
+    const isolated=nodes.filter(n=>!connected.has(n.device_id));
+    const weak=links.filter(l=>Number.isFinite(l.link_quality)&&l.link_quality<80);
+    const unknown=links.filter(l=>!Number.isFinite(l.link_quality));
+    const routers=nodes.filter(n=>n.role==='Router');
+    const coordinator=nodes.filter(n=>n.role==='Coordinator');
+    const positions=new Map(nodes.map((n,i)=>[n.device_id,{x:160+125*Math.cos(i*2*Math.PI/Math.max(1,nodes.length)),y:160+125*Math.sin(i*2*Math.PI/Math.max(1,nodes.length))}]));
+    const selected=nodes.find(n=>n.device_id===this._z2mMeshNode);
+    return html`<cc-ha-card class="cc-card"><h2>${this.tr('Topologia Zigbee2MQTT','Zigbee2MQTT topology')}</h2>
+      <label>${this.tr('Rete mesh MQTT','MQTT mesh network')}<select aria-label=${this.tr('Rete mesh MQTT','MQTT mesh network')} .value=${this._z2mMeshNetwork||''} @change=${ev=>{this._z2mMeshNetwork=ev.target.value;this._z2mMeshNode='';this.requestUpdate();}}>${networks.map(n=>html`<option value=${n.network_id} ?selected=${n.network_id===this._z2mMeshNetwork}>${n.network_id}</option>`)}</select></label>
+      <div class="z-actions"><cc-ha-action ?disabled=${this._z2mMeshBusy} @click=${()=>this.loadZ2mMesh()}>${this.tr('Aggiorna mappa','Refresh map')}</cc-ha-action>
+      <cc-ha-action ?disabled=${this._z2mMeshBusy||!network||network.busy} @click=${()=>this.loadZ2mMesh(true)}>${this.tr('Avvia scansione mesh','Start mesh scan')}</cc-ha-action></div>
+      ${this._z2mMeshError?html`<p role="alert">${this.tr('Richiesta mappa non riuscita','Map request failed')}</p>`:nothing}
+      ${!map?html`<p>${this.tr('Mappa non acquisita','Map not acquired')}</p>`:html`
+        <p>${new Date(map.received_at*1000).toLocaleString()} · ${nodes.length} ${this.tr('nodi','nodes')} · ${links.length} ${this.tr('collegamenti','links')}</p>
+        <div class="z-actions">
+          <span>${this.tr('Coordinator','Coordinators')}: ${coordinator.length}</span>
+          <span>${this.tr('Router','Routers')}: ${routers.length}</span>
+          <span>${this.tr('Collegamenti deboli','Weak links')}: ${weak.length}</span>
+          <span>${this.tr('LQI sconosciuto','Unknown LQI')}: ${unknown.length}</span>
+          <span>${this.tr('Nodi senza collegamenti riportati','Nodes without reported links')}: ${isolated.length}</span>
+        </div>
+        <details><summary>${this.tr('Analisi collegamenti','Link analysis')}</summary>
+          ${weak.map(l=>html`<p>${l.source} → ${l.target} · LQI ${l.link_quality}</p>`)}
+          ${isolated.map(n=>html`<p>${n.device_id} · ${this.tr('Nessun collegamento riportato','No reported link')}</p>`)}
+          <p>${this.tr('LQI inferiore a 80: soglia indicativa. Un nodo senza collegamenti riportati non è necessariamente offline.','LQI below 80: indicative threshold. A node without reported links is not necessarily offline.')}</p>
+        </details>
+        <svg viewBox="0 0 320 320" style="width:100%;max-height:520px" role="img" aria-label=${this.tr('Mappa mesh riportata','Reported mesh map')}>
+          ${links.map(l=>{const a=positions.get(l.source),b=positions.get(l.target);return a&&b?html`<line x1=${a.x} y1=${a.y} x2=${b.x} y2=${b.y} stroke=${l.link_quality==null?'var(--secondary-text-color)':l.link_quality<80?'var(--error-color)':'var(--success-color)'} stroke-width="1.5" opacity=".7"></line>`:nothing;})}
+          ${nodes.map(n=>{const p=positions.get(n.device_id);return html`<circle cx=${p.x} cy=${p.y} r=${n.role==='Coordinator'?9:n.role==='Router'?7:5} fill=${n.role==='Coordinator'?'var(--primary-color)':n.role==='Router'?'var(--success-color)':'var(--secondary-text-color)'}><title>${n.device_id} · ${n.role||'?'}</title></circle>`;})}
+        </svg>
+        <label>${this.tr('Nodo mesh','Mesh node')}<select aria-label=${this.tr('Nodo mesh','Mesh node')} .value=${this._z2mMeshNode||''} @change=${ev=>{this._z2mMeshNode=ev.target.value;this.requestUpdate();}}><option value="">—</option>${nodes.map(n=>html`<option value=${n.device_id}>${n.device_id} · ${n.role||'?'}</option>`)}</select></label>
+        ${selected?html`<p><strong>${selected.device_id}</strong> · ${selected.role||'?'}</p>${links.filter(l=>l.source===selected.device_id||l.target===selected.device_id).map(l=>html`<p>${l.source} → ${l.target} · LQI ${l.link_quality??'—'}</p>`)}`:nothing}
+        <p>${this.tr('Mappa riportata, non verifica della connettività in tempo reale.','Reported map, not live connectivity verification.')}</p>`}
+      ${this.meshEvolutionView()}
+    </cc-ha-card>`;
+  }
+
+  async loadZ2mHistory() {
+    if(!this.admin||this._z2mHistoryBusy)return;
+    this._z2mHistoryBusy=true;this.requestUpdate();
+    try{
+      const data=await boundedRead(this._hass.callWS({type:'zigbee_control_center/z2m/history'}));
+      if(!Array.isArray(data.rows))throw Error('Invalid history');
+      this._z2mHistory=data.rows;this._z2mHistoryError=false;
+    }catch{this._z2mHistoryError=true;}
+    finally{this._z2mHistoryBusy=false;this.requestUpdate();}
+  }
+
+  z2mHistoryView() {
+    const rows=this._z2mHistory||[];
+    const keys=[...new Set(rows.map(r=>JSON.stringify([r.network_id,r.device_id])))];
+    const selected=keys.includes(this._z2mHistoryDevice)?this._z2mHistoryDevice:keys[0];
+    const days=Number(this._z2mHistoryDays||0);
+    const cutoff=days?Date.now()/1000-days*86400:0;
+    const samples=rows.filter(r=>JSON.stringify([r.network_id,r.device_id])===selected&&r.time>=cutoff);
+    const chart=(field,max,label)=>{
+      const points=samples.filter(r=>r.field===field).sort((a,b)=>a.time-b.time);
+      const first=points[0]?.time||0,last=points.at(-1)?.time||first;
+      const values=points.map(p=>p.value), threshold=field==='battery'?20:80;
+      return html`<h3>${label}</h3>${points.length?html`
+        <svg viewBox="0 0 320 120" style="width:100%;max-height:200px" role="img" aria-label=${label}>
+          <path d="M25 5 V100 H315" stroke="currentColor" fill="none" opacity=".5"></path>
+          <text x="0" y="12" font-size="9" fill="currentColor">${max}</text><text x="8" y="100" font-size="9" fill="currentColor">0</text>
+          <line x1="25" x2="315" y1=${100-95*threshold/max} y2=${100-95*threshold/max} stroke="var(--error-color)" stroke-dasharray="4 4"></line>
+          <polyline fill="none" stroke="var(--primary-color)" stroke-width="2" points=${points.map(p=>[25+290*(p.time-first)/Math.max(1,last-first),100-95*p.value/max].join(',')).join(' ')}></polyline>
+          ${points.length===1?html`<circle cx="25" cy=${100-95*points[0].value/max} r="3" fill="var(--primary-color)"></circle>`:nothing}
+        </svg><small>${new Date(first*1000).toLocaleString()} — ${new Date(last*1000).toLocaleString()} · ${points.length} ${this.tr('campioni','samples')}</small><div class="z-actions"><span>${this.tr('Minimo','Minimum')}: ${Math.min(...values)}</span><span>${this.tr('Media','Average')}: ${(values.reduce((a,b)=>a+b,0)/values.length).toFixed(1)}</span><span>${this.tr('Massimo','Maximum')}: ${Math.max(...values)}</span><span>${this.tr('Soglia attenzione','Attention threshold')}: ${threshold}</span></div>
+      `:html`<p>${this.tr('Nessun campione','No samples')}</p>`}`;
+    };
+    return html`<cc-ha-card class="cc-card"><h2>${this.tr('Storico telemetria Zigbee2MQTT','Zigbee2MQTT telemetry history')}</h2>
+      <cc-ha-action ?disabled=${this._z2mHistoryBusy} @click=${()=>this.loadZ2mHistory()}>${this.tr('Aggiorna storico','Refresh history')}</cc-ha-action>
+      ${this._z2mHistoryError?html`<p role="alert">${this.tr('Storico non disponibile','History unavailable')}</p>`:nothing}
+      ${!this._z2mHistory?html`<p>${this.tr('Storico non ancora acquisito','History not yet loaded')}</p>`:nothing}
+      <label>${this.tr('Rete e dispositivo','Network and device')} <select aria-label=${this.tr('Rete e dispositivo','Network and device')} .value=${selected||''} @change=${ev=>{this._z2mHistoryDevice=ev.target.value;this.requestUpdate();}}>${keys.map(k=>html`<option value=${k} ?selected=${k===selected}>${JSON.parse(k).join(' · ')}</option>`)}</select></label>
+      <label>${this.tr('Periodo storico','History period')} <select aria-label=${this.tr('Periodo storico','History period')} .value=${String(days)} @change=${ev=>{this._z2mHistoryDays=ev.target.value;this.requestUpdate();}}>${[[0,this.tr('Tutto','All')],[1,'24 h'],[7,this.tr('7 giorni','7 days')],[30,this.tr('30 giorni','30 days')]].map(([v,n])=>html`<option value=${v} ?selected=${v===days}>${n}</option>`)}</select></label>
+      ${chart('battery',100,this.tr('Batteria (%)','Battery (%)'))}
+      ${chart('link_quality',255,'LQI')}
+      <p class="cc-caption">${this.tr('Campioni MQTT acquisiti, non misure continue.','Collected MQTT samples, not continuous measurements.')}</p>
+    </cc-ha-card>`;
+  }
+
+  async loadMultiAnomalies(notify) {
+    if(!this.admin||this._multiAnomalyBusy)return;
+    this._multiAnomalyBusy=true;this.requestUpdate();
+    try{
+      this._multiAnomalyData=await boundedRead(this._hass.callWS({type:'zigbee_control_center/multiprovider/anomalies',...(typeof notify==='boolean'?{notify}:{})}));
+      this._multiAnomalyError=false;
+    }catch{this._multiAnomalyError=true;}
+    finally{this._multiAnomalyBusy=false;this.requestUpdate();}
+  }
+
+  multiAnomalyView() {
+    const data=this._multiAnomalyData;
+    const decode=(key)=>{try{const v=JSON.parse(key);return Array.isArray(v)&&v.length===4?v:['','','',key];}catch{return ['','','',key];}};
+    const rows=[...Object.entries(data?.active||{}).map(([key,v])=>({key,time:v.opened_at,state:'active'})),...(data?.history||[])].map(r=>({...r,parts:decode(r.key)}));
+    const query=(this._multiAnomalySearch||'').toLowerCase();
+    const filtered=rows.filter(r=>(!this._multiAnomalyProvider||r.parts[0]===this._multiAnomalyProvider)&&(!this._multiAnomalyState||r.state===this._multiAnomalyState)&&r.parts.join(' ').toLowerCase().includes(query)).sort((a,b)=>b.time-a.time);
+    const select=(label,value,choices,change)=>html`<label>${label}<select aria-label=${label} .value=${value} @change=${ev=>{change(ev.target.value);this.requestUpdate();}}>${choices.map(([k,n])=>html`<option value=${k} ?selected=${k===value}>${n}</option>`)}</select></label>`;
+    return html`<cc-ha-card class="cc-card"><h2>${this.tr('Storico anomalie multiprovider','Multiprovider anomaly history')}</h2>
+      <cc-ha-action ?disabled=${this._multiAnomalyBusy} @click=${()=>this.loadMultiAnomalies()}>${this.tr('Aggiorna storico','Refresh history')}</cc-ha-action>
+      ${this._multiAnomalyError?html`<p role="alert">${this.tr('Storico non disponibile','History unavailable')}</p>`:nothing}
+      ${!data?html`<p>${this.tr('Storico non ancora acquisito','History not yet loaded')}</p>`:nothing}
+      ${data&&typeof data.notify==='boolean'?html`<label><input type="checkbox" .checked=${data.notify} ?disabled=${this._multiAnomalyBusy} @change=${ev=>this.loadMultiAnomalies(ev.target.checked)}> ${this.tr('Notifiche anomalie confermate','Confirmed anomaly notifications')}</label>`:nothing}
+      <div class="z-actions">
+        ${select(this.tr('Provider anomalie','Anomaly provider'),this._multiAnomalyProvider||'',[['',this.tr('Tutti','All')],['zha','ZHA'],['zigbee2mqtt','Zigbee2MQTT']],v=>this._multiAnomalyProvider=v)}
+        ${select(this.tr('Stato anomalia','Anomaly state'),this._multiAnomalyState||'',[['',this.tr('Tutti','All')],['active',this.tr('Attiva','Active')],['opened',this.tr('Aperta','Opened')],['resolved',this.tr('Risolta','Resolved')]],v=>this._multiAnomalyState=v)}
+        <input aria-label=${this.tr('Cerca rete o dispositivo','Search network or device')} .value=${this._multiAnomalySearch||''} @input=${ev=>{this._multiAnomalySearch=ev.target.value;this.requestUpdate();}}>
+      </div>
+      ${filtered.map(r=>html`<div class="z-setting"><strong>${r.parts[2]}</strong><span>${r.parts[0]} · ${r.parts[1]} · ${r.parts[3]}</span><small>${r.state} · ${new Date(r.time*1000).toLocaleString()}</small></div>`)}
+      ${data&&!filtered.length?html`<p>${this.tr('Nessuna anomalia corrispondente','No matching anomalies')}</p>`:nothing}
+    </cc-ha-card>`;
+  }
+
+  multiBatteryView(data) {
+    const all=unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory);
+    const provider=this._batteryProvider||'';
+    const key=d=>JSON.stringify([d.provider,d.network_id]);
+    const networks=[...new Map(all.filter(d=>!provider||d.provider===provider).map(d=>[key(d),d])).entries()];
+    const network=networks.some(([k])=>k===this._batteryNetwork)?this._batteryNetwork:'';
+    const scoped=all.filter(d=>(!provider||d.provider===provider)&&(!network||key(d)===network));
+    const known=scoped.filter(d=>Number.isFinite(d.battery));
+    const rows=scoped.filter(d=>this._batteryLevel==='low'?Number.isFinite(d.battery)&&d.battery<=20:this._batteryLevel==='unknown'?d.battery===null:Number.isFinite(d.battery))
+      .sort((a,b)=>(a.battery??101)-(b.battery??101)||a.name.localeCompare(b.name)||a.key.localeCompare(b.key));
+    const any=this.tr('Tutti','All');
+    const select=(label,value,choices,change)=>html`<label>${label} <select aria-label=${label} .value=${value} @change=${ev=>{change(ev.target.value);this.requestUpdate();}}>${choices.map(([k,n])=>html`<option value=${k} ?selected=${k===value}>${n}</option>`)}</select></label>`;
+    return html`<cc-ha-card class="cc-card">
+      <h2>${this.tr('Batterie multiprovider','Multiprovider batteries')}</h2>
+      <p class="cc-caption">${this.tr('Valori riportati, non una verifica della connettività. Un valore assente non indica necessariamente una batteria scarica.','Reported values, not connectivity verification. Missing values do not necessarily indicate a low battery.')}</p>
+      <cc-ha-action @click=${()=>this.z2mRefreshInventory()}>${this.tr('Aggiorna inventario MQTT','Refresh MQTT inventory')}</cc-ha-action>
+      ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
+      ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
+      <div class="z-actions">
+        ${select(this.tr('Provider batterie','Battery provider'),provider,[['',any],['zha','ZHA'],['zigbee2mqtt','Zigbee2MQTT']],v=>{this._batteryProvider=v;this._batteryNetwork='';})}
+        ${select(this.tr('Rete batterie','Battery network'),network,[['',any],...networks.map(([k,d])=>[k,d.provider+' · '+d.network_id])],v=>this._batteryNetwork=v)}
+        ${select(this.tr('Livello batteria','Battery level'),this._batteryLevel||'known',[['known',this.tr('Valori noti','Known values')],['low',this.tr('Scariche (≤20%)','Low (≤20%)')],['unknown',this.tr('Valori assenti','Missing values')]],v=>this._batteryLevel=v)}
+      </div>
+      <p>${this.tr('Batterie scariche','Low batteries')}: ${known.filter(d=>d.battery<=20).length} / ${known.length} · ${this.tr('Valori assenti','Missing values')}: ${scoped.length-known.length}</p>
+      <div class="z-alerts">${rows.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.name}</strong><small>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</small>
+        ${d.provider==='zigbee2mqtt'?this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),d.battery===null?null:d.battery+'%'):html`<span>${this.tr('Batteria','Battery')}: ${d.battery===null?'—':d.battery+'%'}</span><small>${this.tr('Freschezza non classificata','Freshness not classified')}</small>`}
+        ${d.battery!==null&&d.battery<=20?html`<small>${this.tr('Batteria scarica riportata','Reported low battery')}</small>`:nothing}
+      </cc-ha-card>`)}</div>
+      ${!rows.length?html`<p>${this.tr('Nessun dispositivo corrispondente','No matching inventory devices')}</p>`:nothing}
+    </cc-ha-card>`;
+  }
+
+  multiproviderView(data) {
+    const rows=unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory);
+    const summary=summarizeUnifiedInventory(rows);
+    const anomalies=unifiedAnomalies(rows);
+    const anomalyLabels={low_battery:this.tr('Batteria scarica riportata','Reported low battery'),low_lqi:this.tr('LQI basso riportato','Reported low LQI'),reported_offline:this.tr('Offline riportato','Reported offline'),stale_battery:this.tr('Batteria: dato obsoleto','Battery: stale data'),stale_link_quality:this.tr('LQI: dato obsoleto','LQI: stale data'),stale_availability:this.tr('Disponibilità: dato obsoleto','Availability: stale data')};
+    const freshnessLabels={recent:this.tr('Recente','Recent'),stale:this.tr('Obsoleto','Stale'),retained:'MQTT retained',unknown:this.tr('Sconosciuto','Unknown'),unclassified:this.tr('Non classificato','Unclassified')};
+    const observations=(items)=>html`<p>${this.tr('Osservazioni','Observations')}: ${items.length}</p>
+      <div class="z-alerts">${items.map(a=>html`<div><strong>${a.name}</strong> · ${anomalyLabels[a.kind]} ${a.value===null?'':a.kind==='low_battery'?a.value+'%':a.kind==='low_lqi'?a.value:''}
+      <small> · ${a.provider} · ${a.network_id} · ${freshnessLabels[a.freshness]||freshnessLabels.unknown}</small></div>`)}</div>`;
+    const t=summary.total;
+    const availabilityGroups=[['online',this.tr('Online riportati','Reported online'),'var(--cc-success)'],['offline',this.tr('Offline riportati','Reported offline'),'var(--cc-error)'],['partial',this.tr('Parziali','Partial'),'var(--cc-warning)'],['unknown',this.tr('Sconosciuti','Unknown'),'var(--cc-muted)']];
+    const distribution=(d,provider='',network='')=>html`
+      <div role="img" aria-label=${availabilityGroups.map(([key,label])=>label+': '+d[key]).join(', ')} style="display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--cc-border);margin:8px 0">
+        ${availabilityGroups.filter(([key])=>d[key]>0).map(([key,label,color])=>html`<span title=${label+': '+d[key]} style=${'width:'+100*d[key]/d.total+'%;background:'+color}></span>`)}
+      </div>
+      <div class="z-actions">${availabilityGroups.map(([key,label])=>html`<cc-ha-action ?disabled=${!d[key]} @click=${()=>this.openUnifiedInventory(provider,network,key)}>${label}: ${d[key]}</cc-ha-action>`)}</div>`;
+
+    const stats=(d)=>html`<div class="z-actions">
+      <span>${this.tr('Dispositivi ricevuti','Received devices')}: <b>${d.total}</b></span>
+      <span>${this.tr('Online riportati','Reported online')}: <b>${d.online}</b></span>
+      <span>${this.tr('Offline riportati','Reported offline')}: <b>${d.offline}</b></span>
+      <span>${this.tr('Parziali','Partial')}: <b>${d.partial}</b></span>
+      <span>${this.tr('Sconosciuti','Unknown')}: <b>${d.unknown}</b></span>
+      <span>${this.tr('Batterie scariche','Low batteries')}: <b>${d.battery_low} / ${d.battery_known}</b></span>
+      <span>${this.tr('LQI basso','Low LQI')}: <b>${d.lqi_low} / ${d.lqi_known}</b></span>
+    </div>`;
+    return html`<cc-ha-card class="cc-card">
+      <h2>${this.tr('Riepilogo multiprovider','Multiprovider summary')}</h2>
+      <p class="cc-caption">${this.tr('Statistiche dei soli dispositivi ricevuti; la disponibilità riportata non certifica la connettività.','Statistics of received devices only; reported availability does not verify connectivity.')}</p>
+      <cc-ha-action @click=${()=>this.z2mRefreshInventory()}>${this.tr('Aggiorna inventario MQTT','Refresh MQTT inventory')}</cc-ha-action>
+      ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
+      ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
+      <p>${this.tr('Reti con dispositivi','Networks with devices')}: <b>${summary.networks.length}</b></p>
+      ${stats(t)}
+      ${distribution(t)}
+      <cc-ha-action @click=${()=>this.openUnifiedInventory()}>${this.tr('Apri inventario completo','Open full inventory')}</cc-ha-action>
+      <p>Coordinator: ${t.coordinator} · Router: ${t.router} · EndDevice: ${t.end_device} · ${this.tr('Ruolo sconosciuto','Unknown role')}: ${t.unknown_role}</p>
+      <h3>${this.tr('Telemetria MQTT','MQTT telemetry')}</h3>
+      <p>${this.tr('Dispositivi con dati obsoleti','Devices with stale data')}: ${t.mqtt_stale_devices} · Retained: ${t.mqtt_retained_devices} · ${this.tr('Sconosciuti','Unknown')}: ${t.mqtt_unknown_devices}</p>
+      <p class="cc-caption">${this.tr('Le categorie possono sovrapporsi.','Categories may overlap.')}</p>
+      <h3>${this.tr('Osservazioni multiprovider','Multiprovider observations')}</h3>
+      <p class="cc-caption">${this.tr('Segnalazioni istantanee, non guasti confermati o notifiche.','Snapshot observations, not confirmed faults or notifications.')}</p>
+      ${observations(anomalies)}
+      <h3>Provider</h3>
+      <div class="z-alerts">${Object.entries(summary.providers).map(([provider,d])=>html`<cc-ha-card class="cc-card"><strong>${provider==='zha'?'ZHA':'Zigbee2MQTT'}</strong>${stats(d)}${distribution(d,provider)}<cc-ha-action @click=${()=>this.openUnifiedInventory(provider)}>${this.tr('Apri dispositivi provider','Open provider devices')}</cc-ha-action></cc-ha-card>`)}</div>
+      <h3>${this.tr('Reti con dispositivi','Networks with devices')}</h3>
+      <div class="z-alerts">${summary.networks.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</strong>${stats(d)}${distribution(d,d.provider,d.network_id)}${observations(anomalies.filter(a=>a.provider===d.provider&&a.network_id===d.network_id))}<cc-ha-action @click=${()=>this.openUnifiedInventory(d.provider,d.network_id)}>${this.tr('Apri dispositivi rete','Open network devices')}</cc-ha-action></cc-ha-card>`)}</div>
+    </cc-ha-card>`;
+  }
+
+  unifiedInventoryView(data) {
+    const all=unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory);
+    const provider=this._unifiedProvider||'';
+    const networkKey=d=>JSON.stringify([d.provider,d.network_id]);
+    const networks=[...new Map(all.filter(d=>!provider||d.provider===provider).map(d=>[networkKey(d),d])).entries()];
+    const network=networks.some(([key])=>key===this._unifiedNetwork)?this._unifiedNetwork:'';
+    const query=(this._unifiedSearch||'').trim().toLowerCase();
+    const rows=all.filter(d=>(!provider||d.provider===provider)&&(!network||networkKey(d)===network)
+      &&(!this._unifiedRole||d.role===this._unifiedRole)
+      &&(!this._unifiedAvailability||(d.availability||'unknown')===this._unifiedAvailability)
+      &&(!query||[d.name,d.device_id,d.manufacturer,d.model,d.role].join(' ').toLowerCase().includes(query)));
+    const sortFields=[['name',this.tr('Nome','Name')],['battery',this.tr('Batteria','Battery')],['link_quality','LQI'],['provider','Provider'],['network_id',this.tr('Rete','Network')],['availability',this.tr('Disponibilità riportata','Reported availability')]];
+    const field=sortFields.some(([key])=>key===this._unifiedSort)?this._unifiedSort:'name';
+    const direction=this._unifiedDescending?-1:1;
+    const collator=new Intl.Collator(this._hass?.language?.startsWith('it')?'it':'en',{numeric:true,sensitivity:'base'});
+    const value=d=>['battery','link_quality'].includes(field)?(Number.isFinite(d[field])?d[field]:null):(typeof d[field]==='string'&&d[field].trim()?d[field]:null);
+    rows.sort((a,b)=>{
+      const x=value(a),y=value(b);
+      if(x===null||y===null){if(x!==y)return x===null?1:-1;}
+      else {const order=typeof x==='number'?x-y:collator.compare(x,y);if(order)return direction*order;}
+      return collator.compare(a.name,b.name)||collator.compare(a.key,b.key)||(a.key<b.key?-1:a.key>b.key?1:0);
+    });
+    const select=(label,value,choices,change)=>html`<label>${label} <select aria-label=${label} .value=${value} @change=${ev=>{change(ev.target.value);this.requestUpdate();}}>${choices.map(([key,name])=>html`<option value=${key} ?selected=${key===value}>${name}</option>`)}</select></label>`;
+    const any=this.tr('Tutti','All');
+    return html`<cc-ha-card class="cc-card">
+      <h2>${this.tr('Inventario unificato','Unified inventory')}</h2>
+      <p class="cc-caption">${this.tr('Vista in sola lettura. La disponibilità riportata non certifica la connettività.','Read-only view. Reported availability does not verify connectivity.')}</p>
+      <cc-ha-action ?disabled=${!!this._z2mInventoryBusy} @click=${()=>this.z2mRefreshInventory()}>${this.tr('Aggiorna inventario MQTT','Refresh MQTT inventory')}</cc-ha-action>
+      ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
+      ${!Array.isArray(this._z2mInventory)?html`<p>${this.tr('Inventario MQTT non ancora ricevuto','MQTT inventory not yet received')}</p>`:nothing}
+      <div class="z-actions">
+        ${select(this.tr('Provider inventario','Inventory provider'),provider,[['',any],['zha','ZHA'],['zigbee2mqtt','Zigbee2MQTT']],v=>{this._unifiedProvider=v;this._unifiedNetwork='';})}
+        ${select(this.tr('Rete inventario','Inventory network'),network,[['',any],...networks.map(([key,d])=>[key,(d.provider==='zha'?'ZHA':'Zigbee2MQTT')+' · '+d.network_id])],v=>this._unifiedNetwork=v)}
+        ${select(this.tr('Ruolo','Role'),this._unifiedRole||'',[['',any],...['Coordinator','Router','EndDevice','Unknown'].map(r=>[r,r])],v=>this._unifiedRole=v)}
+        ${select(this.tr('Disponibilità riportata','Reported availability'),this._unifiedAvailability||'',[['',any],...['online','offline','partial','unknown'].map(r=>[r,r])],v=>this._unifiedAvailability=v)}
+        ${select(this.tr('Ordina inventario','Sort inventory'),field,sortFields,v=>this._unifiedSort=v)}
+        <label><input type="checkbox" aria-label=${this.tr('Ordine decrescente inventario','Inventory descending')} .checked=${!!this._unifiedDescending} @change=${ev=>{this._unifiedDescending=ev.target.checked;this.requestUpdate();}}> ${this.tr('Decrescente','Descending')}</label>
+        <label>${this.tr('Cerca inventario','Search inventory')} <input aria-label=${this.tr('Cerca inventario','Search inventory')} .value=${this._unifiedSearch||''} @input=${ev=>{this._unifiedSearch=ev.target.value;this.requestUpdate();}}></label>
+      </div>
+      <p>${this.tr('Dispositivi ricevuti','Received devices')}: ${all.length} · ${this.tr('Risultati','Results')}: ${rows.length}</p>
+      ${!rows.length?html`<p>${this.tr('Nessun dispositivo corrispondente','No matching inventory devices')}</p>`:nothing}
+      <div class="z-alerts">${rows.map(d=>html`<cc-ha-card class="cc-card">
+        <strong>${d.name}</strong><small>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</small>
+        <small>${d.device_id}</small><small>${d.manufacturer||'—'} · ${d.model||'—'} · ${d.role}</small>
+        ${d.provider==='zigbee2mqtt'?html`
+          ${this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),d.battery===null?null:d.battery+'%')}
+          ${this.z2mTelemetryField(d,'link_quality','LQI',d.link_quality===null?null:d.link_quality+' / 255')}
+          ${this.z2mTelemetryField(d,'availability',this.tr('Disponibilità riportata','Reported availability'),d.availability)}
+        `:html`
+          <span>${this.tr('Batteria','Battery')}: ${d.battery===null?'—':d.battery+'%'}</span>
+          <span>LQI: ${d.link_quality===null?'—':d.link_quality+' / 255'}</span>
+          <span>${this.tr('Disponibilità riportata','Reported availability')}: ${d.availability||'—'}</span>
+          <small>${this.tr('Dati inventario ZHA; freschezza non classificata','ZHA inventory data; freshness not classified')}</small>
+        `}
+        <small>${this.tr('Connettività effettiva non verificata','Live connectivity not verified')}</small>
+      </cc-ha-card>`)}</div>
+    </cc-ha-card>`;
+  }
+
+  z2mInventoryView() {
+    const networks=this._z2mInventory||[];
+    const selected=networks.some(n=>n.network_id===this._z2mNetworkFilter)?this._z2mNetworkFilter:'';
+    const query=(this._z2mSearch||'').trim().toLowerCase();
+    const filtered=networks.filter(n=>!selected||n.network_id===selected);
+    const sortFields=[['name',this.tr('Nome','Name')],['battery',this.tr('Batteria','Battery')],['link_quality','LQI'],['availability',this.tr('Disponibilità riportata','Reported availability')],['manufacturer',this.tr('Produttore','Manufacturer')],['model',this.tr('Modello','Model')]];
+    const field=sortFields.some(([key])=>key===this._z2mSort)?this._z2mSort:'name';
+    const direction=this._z2mDescending?-1:1;
+    const collator=new Intl.Collator(this._hass?.language==='it'?'it':'en',{numeric:true,sensitivity:'base'});
+    const value=d=>['battery','link_quality'].includes(field)?(Number.isFinite(d[field])?d[field]:null):(typeof d[field]==='string'&&d[field].trim()?d[field]:null);
+    const compare=(a,b)=>{
+      const x=value(a),y=value(b);
+      if(x===null||y===null){if(x!==y)return x===null?1:-1;}
+      else {const order=typeof x==='number'?x-y:collator.compare(x,y);if(order)return direction*order;}
+      return collator.compare(a.name||'',b.name||'')||collator.compare(a.device_id||'',b.device_id||'');
+    };
+    const matching=n=>(n.devices||[]).filter(d=>!query||[d.name,d.device_id,d.manufacturer,d.model,d.role].join(' ').toLowerCase().includes(query)).sort(compare);
+    return html`<cc-ha-card class="cc-card"><h2>Zigbee2MQTT</h2>
+      <p class="cc-caption">${this.tr('Inventario separato per rete, in sola lettura. I dati possono essere memorizzati dal broker.','Read-only inventory separated by network. Data may be retained by the broker.')}</p>
+      <cc-ha-action ?disabled=${!!this._z2mInventoryBusy} @click=${()=>this.z2mRefreshInventory()}>${this.tr('Leggi inventario MQTT','Read MQTT inventory')}</cc-ha-action>
+      ${this._z2mInventoryError?html`<p role="alert">${this._z2mInventoryError}</p>`:nothing}
+      <div class="z-actions">
+        <label>${this.tr('Rete MQTT','MQTT network')} <select aria-label=${this.tr('Rete MQTT','MQTT network')} .value=${selected} @change=${ev=>{this._z2mNetworkFilter=ev.target.value;this.requestUpdate();}}>
+          <option value="">${this.tr('Tutte le reti','All networks')}</option>
+          ${networks.map(n=>html`<option value=${n.network_id} ?selected=${selected===n.network_id}>${n.network_id}</option>`)}
+        </select></label>
+        <label>${this.tr('Cerca dispositivi MQTT','Search MQTT devices')} <input type="search" .value=${this._z2mSearch||''} @input=${ev=>{this._z2mSearch=ev.target.value;this.requestUpdate();}}></label>
+        <label>${this.tr('Ordina per','Sort by')} <select aria-label=${this.tr('Ordina per','Sort by')} .value=${field} @change=${ev=>{this._z2mSort=ev.target.value;this.requestUpdate();}}>
+          ${sortFields.map(([key,label])=>html`<option value=${key} ?selected=${key===field}>${label}</option>`)}
+        </select></label>
+        <label><input type="checkbox" .checked=${!!this._z2mDescending} @change=${ev=>{this._z2mDescending=ev.target.checked;this.requestUpdate();}}> ${this.tr('Decrescente','Descending')}</label>
+      </div>
+      ${filtered.map(n=>html`<h3>${n.network_id}</h3>
+        <p>${this.tr('Stato riportato dal bridge','Reported bridge state')}: ${n.bridge_reported_state||'—'}</p>
+        ${n.inventory_error?html`<p role="alert">${this.tr('Ultimo inventario non valido','Latest inventory invalid')}</p>`:nothing}
+        ${Array.isArray(n.devices)?html`<div class="z-alerts">${matching(n).length===0?html`<p>${this.tr('Nessun dispositivo corrispondente','No matching devices')}</p>`:nothing}${matching(n).map(d=>html`<cc-ha-card class="cc-card"><strong>${d.name}</strong><small>${d.device_id}</small><small>${d.manufacturer||'—'} · ${d.model||'—'}</small><small>${d.role||'—'}</small>
+          ${this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),Number.isFinite(d.battery)?d.battery+'%':null)}
+          ${this.z2mTelemetryField(d,'link_quality','LQI',Number.isFinite(d.link_quality)?d.link_quality+' / 255':null)}
+          ${this.z2mTelemetryField(d,'availability',this.tr('Disponibilità riportata','Reported availability'),d.availability==='online'?'Online':d.availability==='offline'?'Offline':null)}
+          ${this.z2mTelemetryField(d,'last_seen_reported',this.tr('Ultimo contatto riportato','Reported last seen'),d.last_seen_reported)}
+          <small>${this.tr('Connettività effettiva non verificata','Live connectivity not verified')}</small></cc-ha-card>`)}</div>`:html`<p>${this.tr('Inventario non ancora ricevuto','Inventory not yet received')}</p>`}
+      `)}
+    </cc-ha-card>`;
+  }
+
+  z2mSettings() {
+    const busy=!!this._z2mBusy;
+    const draft=this._z2mDraft;
+    return html`<cc-ha-card class="cc-card"><h2>Zigbee2MQTT</h2>
+      <p class="cc-caption">${this.tr('Inventario in sola lettura. Lo stato riportato dal bridge non prova la connessione attiva.','Read-only inventory. Reported bridge state does not prove live connectivity.')}</p>
+      <cc-ha-action ?disabled=${busy} @click=${()=>this.z2mLoad()}>${this.tr('Carica configurazione','Load configuration')}</cc-ha-action>
+      ${this._z2mError?html`<p role="alert">${this._z2mError}</p>`:nothing}
+      ${draft?html`${draft.map((n,i)=>html`<div class="z-setting">
+        <label>${this.tr('Identificativo rete','Network ID')} <input .value=${n.network_id} ?disabled=${busy} @input=${ev=>{n.network_id=ev.target.value;}}></label>
+        <label>MQTT base topic <input .value=${n.base_topic} ?disabled=${busy} @input=${ev=>{n.base_topic=ev.target.value;}}></label>
+        <cc-ha-action ?disabled=${busy} @click=${()=>{draft.splice(i,1);this.requestUpdate();}}>${this.tr('Rimuovi','Remove')}</cc-ha-action>
+      </div>`)}
+      <div class="z-actions"><cc-ha-action ?disabled=${busy} @click=${()=>{draft.push({network_id:'',base_topic:'zigbee2mqtt'});this.requestUpdate();}}>${this.tr('Aggiungi rete','Add network')}</cc-ha-action>
+      <cc-ha-action ?disabled=${busy} @click=${()=>this.z2mLoad(true)}>${this.tr('Salva reti','Save networks')}</cc-ha-action></div>`:nothing}
+      ${(this._z2mStatus||[]).map(n=>html`<div class="z-setting"><strong>${n.network_id}</strong><span>${n.bridge_reported_state||'—'} · ${this.tr('Dispositivi','Devices')}: ${Array.isArray(n.devices)?n.devices.length:'—'}</span></div>`)}
+    </cc-ha-card>`;
+  }
+
   render(){return localizeTemplate(this.renderContent(),this._hass?.language);}
   renderContent(){
     const data = this.data, ds = data.devices, avail = data.available, find = id => data.byId.get(id), detail = find(this.selected);
@@ -556,7 +988,7 @@ class ZCCPanel extends LitElement {
     if (this.section === 'battery') rows.sort((a, b) => (a.battery ?? 101) - (b.battery ?? 101));
     const options = (values, selected) => fragments(values.map(([key, label]) => html`<option value="${e(key)}" ?selected=${Boolean(selected === key)}>${e(label)}</option>`));
     const disabled = !this.admin || this._busy;
-    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['settings', this.tr('Impostazioni','Settings')]];
+    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['z2m-mesh', this.tr('Rete MQTT','MQTT mesh')], ['z2m-history', this.tr('Storico MQTT','MQTT history')], ['multi-anomalies', this.tr('Storico anomalie','Anomaly history')], ['multi-battery', this.tr('Batterie multiprovider','Multiprovider batteries')], ['multiprovider', this.tr('Riepilogo multiprovider','Multiprovider summary')], ['unified', this.tr('Inventario unificato','Unified inventory')], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history','z2m-mesh'].includes(id));
     let body = '';
 
     if (this.section === 'overview') {
@@ -579,12 +1011,20 @@ class ZCCPanel extends LitElement {
       body = html`<cc-ha-card class="cc-card"><div class="z-head"><h2>${this.tr('Storico LQI','LQI history')}</h2><cc-ha-action id="save-cache-snapshot" ?disabled=${disabled || this._busy || this.scanActive}>Salva campione cache ZHA</cc-ha-action></div><p class="cc-caption">I nuovi campioni sono fotografie della cache, non scansioni radio certificate.</p>${d ? html`<cc-select-v320 class="z-history-select" id="history" .value=${d.id} aria-label="Dispositivo per storico">${options(ds.map(x => [x.id, x.name]), d.id)}</cc-select-v320>${this.chart(data, d.id)}` : html`<p>Nessun dispositivo disponibile.</p>`}<p class="cc-caption">Archivio persistente del Control Center · ${e(this._historyMeta.days_retained ?? 30)} giorni · ${e(this._historyMeta.sample_count ?? data.history.length)} campioni. Importazione legacy: ${e(this._historyMeta.legacy_import?.status || 'in attesa')} (${e(this._historyMeta.legacy_import?.imported ?? 0)} campioni).</p>${this._historyError ? html`<div class="cc-error">${e(this._historyError)}</div>` : ''}</cc-ha-card>`;
     }
     if (this.section === 'configuration') body = this.configurationOverview(data);
-    if (this.section === 'settings') body = html`<cc-ha-card class="cc-card"><h2>Acquisizione ZHA</h2><div class="z-setting"><span>Fonte inventario, stato e diagnostica</span><strong class="ok">ZHA nativo</strong></div><div class="z-setting"><span>Aggiornamento dati mentre la dashboard è aperta</span><strong>Ogni 60 secondi</strong></div><div class="z-setting"><span>Scansione topologia radio</span><cc-ha-action id="scan-settings" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this.tr('Scansiona topologia','Scan topology')}</cc-ha-action>${this.scanControls(false)}</div><div class="z-setting"><span>Scansione automatica</span><strong>${this._scanState.auto_enabled ? 'Attiva' : 'Disattivata'} · ${this._scanState.interval_minutes || 60} min</strong><cc-ha-action id="scan-auto-config" ?disabled=${disabled}>${this.tr('Configura','Configure')}</cc-ha-action></div><div class="z-setting"><span>Ultimo aggiornamento inventario</span><strong>${e(fmt(data.updated))}</strong></div><p class="cc-caption">Le scansioni automatiche funzionano anche a dashboard chiusa. Lo storico acquisisce il LQI in cache al termine della scansione.</p><cc-ha-action @click=${()=>this.navigate("diagnostics")}>${this.tr('Diagnostica e registro scansioni','Diagnostics and scan log')}</cc-ha-action></cc-ha-card>`;
+    if (this.section === 'z2m') body = this.z2mInventoryView();
+    if (this.section === 'z2m-mesh') body = this.z2mMeshView();
+    if (this.section === 'z2m-history') body = this.z2mHistoryView();
+    if (this.section === 'multi-anomalies') body = this.multiAnomalyView();
+    if (this.section === 'multi-battery') body = this.multiBatteryView(data);
+    if (this.section === 'multiprovider') body = this.multiproviderView(data);
+    if (this.section === 'unified') body = this.unifiedInventoryView(data);
+    if (this.section === 'settings' && this._zhaAbsent) body = this.z2mSettings();
+    if (this.section === 'settings' && !this._zhaAbsent) body = html`<cc-ha-card class="cc-card"><h2>Acquisizione ZHA</h2><div class="z-setting"><span>Fonte inventario, stato e diagnostica</span><strong class="ok">ZHA nativo</strong></div><div class="z-setting"><span>Aggiornamento dati mentre la dashboard è aperta</span><strong>Ogni 60 secondi</strong></div><div class="z-setting"><span>Scansione topologia radio</span><cc-ha-action id="scan-settings" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this.tr('Scansiona topologia','Scan topology')}</cc-ha-action>${this.scanControls(false)}</div><div class="z-setting"><span>Scansione automatica</span><strong>${this._scanState.auto_enabled ? 'Attiva' : 'Disattivata'} · ${this._scanState.interval_minutes || 60} min</strong><cc-ha-action id="scan-auto-config" ?disabled=${disabled}>${this.tr('Configura','Configure')}</cc-ha-action></div><div class="z-setting"><span>Ultimo aggiornamento inventario</span><strong>${e(fmt(data.updated))}</strong></div><p class="cc-caption">Le scansioni automatiche funzionano anche a dashboard chiusa. Lo storico acquisisce il LQI in cache al termine della scansione.</p><cc-ha-action @click=${()=>this.navigate("diagnostics")}>${this.tr('Diagnostica e registro scansioni','Diagnostics and scan log')}</cc-ha-action></cc-ha-card>${this.z2mSettings()}`;
     if (this.section === 'diagnostics') body = html`<cc-ha-action @click=${()=>this.navigate("settings")}>← Impostazioni</cc-ha-action>${this.diagnosticSummary()}${this.anomalyView()}${this.scanLog()}<cc-ha-action @click=${()=>this.downloadSupport()}>${this.tr('Scarica report di assistenza','Download support report')}</cc-ha-action><div class="z-groups">${group('Sorgente dati', [['Integrazione', 'ZHA'], ['API frontend ZHA', ZHA_API_COMPATIBILITY], ['Inventario', avail ? 'Disponibile' : 'Non disponibile']])}${group('Acquisizione', [['Dispositivi ZHA', ds.length], ['Ultimo aggiornamento', fmt(data.updated)], ['Completamento radio', 'Gestito dal backend']])}${group('Topologia', [['Nodi con vicini', ds.filter(d => d.neighbors.length).length], ['Collegamenti osservati', ds.reduce((n, d) => n + d.neighbors.length, 0)], ['Rotte attive', ds.reduce((n, d) => n + d.routes, 0)]])}${group('Archivio storico', [['Memorizzazione', 'Storage Home Assistant'], ['Campioni', this._historyMeta.sample_count ?? this._history.length], ['Conservazione', `${this._historyMeta.days_retained ?? 30} giorni`], ['Importazione legacy', this._historyMeta.legacy_import?.status || 'In attesa']])}</div>
 ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"error")}` : ''}`;
 
     return html`<main class="cc-main" data-section=${this.section} @click=${this.handleClick} @input=${this.handleInput} @change=${this.handleChange} @keydown=${this.handleKey}>
-      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Inventario e diagnostica diretti da ZHA','Direct ZHA inventory and diagnostics')} · v1.0.0 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
+      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Inventario e diagnostica diretti da ZHA','Direct ZHA inventory and diagnostics')} · v1.1.0-beta.1 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
       <label class="cc-mobile-nav">Sezione <select aria-label="Sezione" .value=${this.section} @change=${ev=>this.navigate(ev.target.value)}>${tabs.map(([id,label])=>({id,label})).map(x=>html`<option value=${x.id} ?selected=${x.id===this.section}>${x.label}</option>`)}</select></label><cc-tabs-v320 class="cc-main-tabs" .tabs=${tabs.map(([id, label]) => ({ id, label }))} .active=${this.section} @cc-navigate=${ev => this.navigate(ev.detail.id)}></cc-tabs-v320>
       <div class="cc-stats">${stat(this.tr('Dispositivi','Devices'), ds.length, '', 'mdi:devices', 'all')}${stat(this.tr('Disponibili','Available'), count('online'), 'ok', 'mdi:check-circle-outline', 'online')}${stat(this.tr('Non disponibili','Unavailable'), count('offline'), 'bad', 'mdi:close-circle-outline', 'offline')}${stat('Router', ds.filter(d => d.role === 'Router').length, '', 'mdi:router-wireless', 'router')}${stat(this.tr('Batterie basse','Low batteries'), low.length, 'warn', 'mdi:battery-low', 'low')}${stat(this.tr('Anomalie','Issues'), data.alerts.length, 'warn', 'mdi:alert-outline', 'alert')}</div>
       ${this.section!=='devices'&&this.section!=='battery'?html`<p class="cc-caption">Inventario: ${e(fmt(data.updated))}</p>`:nothing}
@@ -614,7 +1054,7 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     return html`<cc-table-v320 id="litInventory" .columns=${columns} .rows=${items} .totalCount=${totalCount??items.length} .sort=${key} .descending=${desc} .active=${this.selected} @cc-sort=${ev => { const k = ev.detail.key; this.tableDesc = this.tableSort === k ? !this.tableDesc : false; this.tableSort = k; }} @cc-open=${ev => { this.selected = ev.detail.id; this.detailTab = 'general'; }}></cc-table-v320>`;
   }
 
-  navigate(id) { this.section = id; if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
+  navigate(id) { if(this._zhaAbsent&&!['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history','z2m-mesh'].includes(id))return; this.section = id; if(id==='multi-anomalies')this.loadMultiAnomalies(); if(id==='z2m-history')this.loadZ2mHistory(); if(id==='z2m-mesh')this.loadZ2mMesh(); if(['z2m','unified','multiprovider','multi-battery'].includes(id)&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
   go(id) { if (!id) return; this.navigate('devices'); this.selected = id; this.detailTab = 'general'; }
   applyFilter(f) { this.navigate('devices'); this.roleFilter = f === 'router' ? 'Router' : ''; this.filter = ['all', 'router'].includes(f) ? '' : f; }
   async removeDevice(d) {
@@ -668,4 +1108,4 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
   }
 }
 
-if (!customElements.get('zcc-panel-v100')) customElements.define('zcc-panel-v100', ZCCPanel);
+if (!customElements.get('zcc-panel-v1101')) customElements.define('zcc-panel-v1101', ZCCPanel);
