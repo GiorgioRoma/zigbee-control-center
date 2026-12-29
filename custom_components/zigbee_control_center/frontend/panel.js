@@ -1037,7 +1037,15 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     return html`<main class="cc-main" data-section=${this.section} @click=${this.handleClick} @input=${this.handleInput} @change=${this.handleChange} @keydown=${this.handleKey}>
       <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Gestione e diagnostica Zigbee','Zigbee management and diagnostics')} · v1.1.0 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
       <label class="cc-mobile-nav">Sezione <select aria-label="Sezione" .value=${activeTab} @change=${ev=>this.navigate(ev.target.value)}>${tabs.map(([id,label])=>({id,label})).map(x=>html`<option value=${x.id} ?selected=${x.id===activeTab}>${x.label}</option>`)}</select></label><cc-tabs-v320 class="cc-main-tabs" .tabs=${tabs.map(([id, label]) => ({ id, label }))} .active=${activeTab} @cc-navigate=${ev => this.navigate(ev.detail.id)}></cc-tabs-v320>${subnav}
-      <div class="cc-stats">${stat(this.tr('Dispositivi','Devices'), ds.length, '', 'mdi:devices', 'all')}${stat(this.tr('Disponibili','Available'), count('online'), 'ok', 'mdi:check-circle-outline', 'online')}${stat(this.tr('Non disponibili','Unavailable'), count('offline'), 'bad', 'mdi:close-circle-outline', 'offline')}${stat('Router', ds.filter(d => d.role === 'Router').length, '', 'mdi:router-wireless', 'router')}${stat(this.tr('Batterie basse','Low batteries'), low.length, 'warn', 'mdi:battery-low', 'low')}${stat(this.tr('Anomalie','Issues'), data.alerts.length, 'warn', 'mdi:alert-outline', 'alert')}</div>
+      ${mqttConfigured||this._zhaAbsent?html`<div class="cc-stats">${(()=>{const t=summarizeUnifiedInventory(unifiedInventory(this._zhaAbsent?[]:ds,this._z2mInventory)).total;return [
+        [this.tr('Dispositivi ricevuti','Received devices'),t.total,'','mdi:devices'],
+        [this.tr('Disponibili riportati','Reported available'),t.online,'ok','mdi:check-circle-outline'],
+        [this.tr('Non disponibili riportati','Reported unavailable'),t.offline,'bad','mdi:close-circle-outline'],
+        ['Router',t.router,'','mdi:router-wireless'],
+        [this.tr('Batterie basse','Low batteries'),t.battery_low,'warn','mdi:battery-low'],
+        [this.tr('Stato sconosciuto','Unknown status'),t.unknown,'','mdi:help-circle-outline']
+      ].map(([label,value,tone,ico])=>metric(label,value,tone,ico,''));})()}</div>`:html`<div class="cc-stats">${stat(this.tr('Dispositivi','Devices'), ds.length, '', 'mdi:devices', 'all')}${stat(this.tr('Disponibili','Available'), count('online'), 'ok', 'mdi:check-circle-outline', 'online')}${stat(this.tr('Non disponibili','Unavailable'), count('offline'), 'bad', 'mdi:close-circle-outline', 'offline')}${stat('Router', ds.filter(d => d.role === 'Router').length, '', 'mdi:router-wireless', 'router')}${stat(this.tr('Batterie basse','Low batteries'), low.length, 'warn', 'mdi:battery-low', 'low')}${stat(this.tr('Anomalie','Issues'), data.alerts.length, 'warn', 'mdi:alert-outline', 'alert')}</div>`}
+
       ${this.section!=='devices'&&this.section!=='battery'?html`<p class="cc-caption">Inventario: ${e(fmt(data.updated))}</p>`:nothing}
       ${!avail ? html`${statusNotice(this._loadError ? e(this._loadError) : 'Inventario ZHA non ancora caricato.',this._loadError?"error":"info")}` : this._loadError ? statusNotice('Inventario non aggiornato: '+this._loadError,'warning') : ''}
       ${this._scanConnectionError ? statusNotice('Stato scansione non aggiornato: '+this._scanConnectionError,'warning') : ''}
@@ -1103,7 +1111,8 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     if (button.hasAttribute('data-filter')) { this.applyFilter(button.dataset.filter); return; }
     if (button.hasAttribute('data-device')) { this.go(button.dataset.device); return; }
     if (button.id === 'save-cache-snapshot') { await this.saveCacheSnapshot(); return; }
-    if (button.id === 'refresh' || button.id === 'detail-refresh') { await this.loadZhaDevices(); return; }
+    if (button.id === 'refresh') { await this.loadZhaDevices(); if(this._zhaAbsent||this._z2mInventory?.length)await this.z2mRefreshInventory(); return; }
+    if (button.id === 'detail-refresh') { await this.loadZhaDevices(); return; }
     if (button.hasAttribute('data-cancel-scan')) { await this.cancelScan(); return; }
     if (button.id === 'scan-auto-config') {
       const enabled = await confirmPrompt(this, 'OK: attiva scansione automatica. Annulla: non modificare.');
