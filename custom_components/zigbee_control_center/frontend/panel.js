@@ -258,7 +258,7 @@ class ZCCPanel extends LitElement {
  }
  supportSummary(){
     const state=this._scanState||{},data=this.data;
-    return supportReport({integration:'zigbee',version:'1.0.0',core:this._hass?.config?.version,devices:data.devices,journal:this._configurationHistory,journalAvailable:Array.isArray(this._configurationHistory)&&!this._configurationHistoryError,inventoryError:this._loadError,journalError:this._configurationHistoryError,scanError:state.schedule_error||state.journal_error||state.status==='failed',scans:state.records,historySamples:data.history.length,scheduled:state.auto_enabled});
+    return supportReport({integration:'zigbee',version:'1.1.2',core:this._hass?.config?.version,devices:data.devices,journal:this._configurationHistory,journalAvailable:Array.isArray(this._configurationHistory)&&!this._configurationHistoryError,inventoryError:this._loadError,journalError:this._configurationHistoryError,scanError:state.schedule_error||state.journal_error||state.status==='failed',scans:state.records,historySamples:data.history.length,scheduled:state.auto_enabled});
   }
   async downloadSupport(){
     if(!this.admin)return;
@@ -1033,7 +1033,7 @@ class ZCCPanel extends LitElement {
 ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"error")}` : ''}`;
 
     return html`<main class="cc-main" data-section=${this.section} @click=${this.handleClick} @input=${this.handleInput} @change=${this.handleChange} @keydown=${this.handleKey}>
-      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Gestione e diagnostica Zigbee','Zigbee management and diagnostics')} · v1.1.1 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?hidden=${this._zhaAbsent||this.section==='z2m-mesh'} ?disabled=${disabled || this._zhaAbsent || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
+      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Gestione e diagnostica Zigbee','Zigbee management and diagnostics')} · v1.1.2 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?hidden=${this._zhaAbsent||this.section==='z2m-mesh'} ?disabled=${disabled || this._zhaAbsent || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
       <label class="cc-mobile-nav">Sezione <select aria-label="Sezione" .value=${activeTab} @change=${ev=>this.navigate(ev.target.value)}>${tabs.map(([id,label])=>({id,label})).map(x=>html`<option value=${x.id} ?selected=${x.id===activeTab}>${x.label}</option>`)}</select></label><cc-tabs-v320 class="cc-main-tabs" .tabs=${tabs.map(([id, label]) => ({ id, label }))} .active=${activeTab} @cc-navigate=${ev => this.navigate(ev.detail.id)}></cc-tabs-v320>${subnav}
       ${mqttConfigured||this._zhaAbsent?html`<div class="cc-stats">${(()=>{const t=summarizeUnifiedInventory(unifiedInventory(this._zhaAbsent?[]:ds,this._z2mInventory)).total;return [
         [this.tr('Dispositivi ricevuti','Received devices'),t.total,'','mdi:devices'],
@@ -1125,4 +1125,4 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
   }
 }
 
-if (!customElements.get('zcc-panel-v111')) customElements.define('zcc-panel-v111', ZCCPanel);
+if (!customElements.get('zcc-panel-v112')) customElements.define('zcc-panel-v112', ZCCPanel);
