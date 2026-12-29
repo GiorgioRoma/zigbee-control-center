@@ -629,7 +629,7 @@ class ZCCPanel extends LitElement {
   }
 
   meshEvolutionView() {
-    const maps=this._meshEvolution?.network===this._z2mMeshNetwork?this._meshEvolution.maps:[];
+    const maps=this._meshEvolution&&this._meshEvolution.network===this._z2mMeshNetwork?this._meshEvolution.maps:[];
     const old=maps[this._meshOld],current=maps[this._meshNew];
     const ids=m=>new Set(m.nodes.map(n=>n.device_id));
     const edges=m=>{const out=new Map();for(const l of m.links){const k=JSON.stringify([l.source,l.target]);out.set(k,[...(out.get(k)||[]),l.link_quality]);}return out;};
