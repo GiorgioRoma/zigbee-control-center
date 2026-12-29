@@ -122,7 +122,7 @@ class ZCCPanel extends LitElement {
           this._zhaAbsent=!providers.zha.configured;
           if(this._zhaAbsent) {
             this._zhaDevices=[]; this._loadError='';
-            if(!wasAbsent || !['multiprovider','unified','z2m','settings','multi-battery'].includes(this.section)) this.section='z2m';
+            if(!wasAbsent || !['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies'].includes(this.section)) this.section='z2m';
             if(this.section==='z2m'&&!document.hidden)await this.z2mRefreshInventory();
             return;
           }
@@ -603,6 +603,37 @@ class ZCCPanel extends LitElement {
     this.navigate('unified');this.requestUpdate();
   }
 
+  async loadMultiAnomalies() {
+    if(!this.admin||this._multiAnomalyBusy)return;
+    this._multiAnomalyBusy=true;this.requestUpdate();
+    try{
+      this._multiAnomalyData=await boundedRead(this._hass.callWS({type:'zigbee_control_center/multiprovider/anomalies'}));
+      this._multiAnomalyError=false;
+    }catch{this._multiAnomalyError=true;}
+    finally{this._multiAnomalyBusy=false;this.requestUpdate();}
+  }
+
+  multiAnomalyView() {
+    const data=this._multiAnomalyData;
+    const decode=(key)=>{try{const v=JSON.parse(key);return Array.isArray(v)&&v.length===4?v:['','','',key];}catch{return ['','','',key];}};
+    const rows=[...Object.entries(data?.active||{}).map(([key,v])=>({key,time:v.opened_at,state:'active'})),...(data?.history||[])].map(r=>({...r,parts:decode(r.key)}));
+    const query=(this._multiAnomalySearch||'').toLowerCase();
+    const filtered=rows.filter(r=>(!this._multiAnomalyProvider||r.parts[0]===this._multiAnomalyProvider)&&(!this._multiAnomalyState||r.state===this._multiAnomalyState)&&r.parts.join(' ').toLowerCase().includes(query)).sort((a,b)=>b.time-a.time);
+    const select=(label,value,choices,change)=>html`<label>${label}<select aria-label=${label} .value=${value} @change=${ev=>{change(ev.target.value);this.requestUpdate();}}>${choices.map(([k,n])=>html`<option value=${k} ?selected=${k===value}>${n}</option>`)}</select></label>`;
+    return html`<cc-ha-card class="cc-card"><h2>${this.tr('Storico anomalie multiprovider','Multiprovider anomaly history')}</h2>
+      <cc-ha-action ?disabled=${this._multiAnomalyBusy} @click=${()=>this.loadMultiAnomalies()}>${this.tr('Aggiorna storico','Refresh history')}</cc-ha-action>
+      ${this._multiAnomalyError?html`<p role="alert">${this.tr('Storico non disponibile','History unavailable')}</p>`:nothing}
+      ${!data?html`<p>${this.tr('Storico non ancora acquisito','History not yet loaded')}</p>`:nothing}
+      <div class="z-actions">
+        ${select(this.tr('Provider anomalie','Anomaly provider'),this._multiAnomalyProvider||'',[['',this.tr('Tutti','All')],['zha','ZHA'],['zigbee2mqtt','Zigbee2MQTT']],v=>this._multiAnomalyProvider=v)}
+        ${select(this.tr('Stato anomalia','Anomaly state'),this._multiAnomalyState||'',[['',this.tr('Tutti','All')],['active',this.tr('Attiva','Active')],['opened',this.tr('Aperta','Opened')],['resolved',this.tr('Risolta','Resolved')]],v=>this._multiAnomalyState=v)}
+        <input aria-label=${this.tr('Cerca rete o dispositivo','Search network or device')} .value=${this._multiAnomalySearch||''} @input=${ev=>{this._multiAnomalySearch=ev.target.value;this.requestUpdate();}}>
+      </div>
+      ${filtered.map(r=>html`<div class="z-setting"><strong>${r.parts[2]}</strong><span>${r.parts[0]} · ${r.parts[1]} · ${r.parts[3]}</span><small>${r.state} · ${new Date(r.time*1000).toLocaleString()}</small></div>`)}
+      ${data&&!filtered.length?html`<p>${this.tr('Nessuna anomalia corrispondente','No matching anomalies')}</p>`:nothing}
+    </cc-ha-card>`;
+  }
+
   multiBatteryView(data) {
     const all=unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory);
     const provider=this._batteryProvider||'';
@@ -820,7 +851,7 @@ class ZCCPanel extends LitElement {
     if (this.section === 'battery') rows.sort((a, b) => (a.battery ?? 101) - (b.battery ?? 101));
     const options = (values, selected) => fragments(values.map(([key, label]) => html`<option value="${e(key)}" ?selected=${Boolean(selected === key)}>${e(label)}</option>`));
     const disabled = !this.admin || this._busy;
-    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['multi-battery', this.tr('Batterie multiprovider','Multiprovider batteries')], ['multiprovider', this.tr('Riepilogo multiprovider','Multiprovider summary')], ['unified', this.tr('Inventario unificato','Unified inventory')], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['multiprovider','unified','z2m','settings','multi-battery'].includes(id));
+    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['multi-anomalies', this.tr('Storico anomalie','Anomaly history')], ['multi-battery', this.tr('Batterie multiprovider','Multiprovider batteries')], ['multiprovider', this.tr('Riepilogo multiprovider','Multiprovider summary')], ['unified', this.tr('Inventario unificato','Unified inventory')], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies'].includes(id));
     let body = '';
 
     if (this.section === 'overview') {
@@ -844,6 +875,7 @@ class ZCCPanel extends LitElement {
     }
     if (this.section === 'configuration') body = this.configurationOverview(data);
     if (this.section === 'z2m') body = this.z2mInventoryView();
+    if (this.section === 'multi-anomalies') body = this.multiAnomalyView();
     if (this.section === 'multi-battery') body = this.multiBatteryView(data);
     if (this.section === 'multiprovider') body = this.multiproviderView(data);
     if (this.section === 'unified') body = this.unifiedInventoryView(data);
@@ -883,7 +915,7 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     return html`<cc-table-v320 id="litInventory" .columns=${columns} .rows=${items} .totalCount=${totalCount??items.length} .sort=${key} .descending=${desc} .active=${this.selected} @cc-sort=${ev => { const k = ev.detail.key; this.tableDesc = this.tableSort === k ? !this.tableDesc : false; this.tableSort = k; }} @cc-open=${ev => { this.selected = ev.detail.id; this.detailTab = 'general'; }}></cc-table-v320>`;
   }
 
-  navigate(id) { if(this._zhaAbsent&&!['multiprovider','unified','z2m','settings','multi-battery'].includes(id))return; this.section = id; if(['z2m','unified','multiprovider','multi-battery'].includes(id)&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
+  navigate(id) { if(this._zhaAbsent&&!['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies'].includes(id))return; this.section = id; if(id==='multi-anomalies')this.loadMultiAnomalies(); if(['z2m','unified','multiprovider','multi-battery'].includes(id)&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
   go(id) { if (!id) return; this.navigate('devices'); this.selected = id; this.detailTab = 'general'; }
   applyFilter(f) { this.navigate('devices'); this.roleFilter = f === 'router' ? 'Router' : ''; this.filter = ['all', 'router'].includes(f) ? '' : f; }
   async removeDevice(d) {
