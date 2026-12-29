@@ -49,3 +49,34 @@ def normalize_topology(payload, network_id):
                       "link_quality": lqi if type(lqi) is int and 0 <= lqi <= 255 else None})
     return {"provider": "zigbee2mqtt", "network_id": network_id,
             "nodes": list(nodes.values()), "links": links, "live_verified": False}
+
+
+def compare_topology(previous, current):
+    """Report differences in observed maps, never infer device connectivity."""
+    if previous["network_id"] != current["network_id"]:
+        raise ValueError("Cannot compare different networks")
+    old_nodes = {n["device_id"] for n in previous["nodes"]}
+    new_nodes = {n["device_id"] for n in current["nodes"]}
+    def edges(graph):
+        result = {}
+        for link in graph["links"]:
+            key = (link["source"], link["target"])
+            result.setdefault(key, []).append(link["link_quality"])
+        return result
+    old, new = edges(previous), edges(current)
+    changes = []
+    for key in sorted(old.keys() & new.keys()):
+        if len(old[key]) != 1 or len(new[key]) != 1:
+            continue
+        a, b = old[key][0], new[key][0]
+        if a is not None and b is not None and a != b:
+            changes.append({"source": key[0], "target": key[1], "previous": a,
+                            "current": b, "delta": b-a})
+    def pairs(keys):
+        return [{"source": a, "target": b} for a, b in sorted(keys)]
+    return {"network_id": current["network_id"],
+            "nodes_added": sorted(new_nodes-old_nodes),
+            "nodes_no_longer_reported": sorted(old_nodes-new_nodes),
+            "links_added": pairs(new.keys()-old.keys()),
+            "links_no_longer_reported": pairs(old.keys()-new.keys()),
+            "lqi_changes": changes}
