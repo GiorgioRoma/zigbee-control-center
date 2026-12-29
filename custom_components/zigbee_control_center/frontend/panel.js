@@ -988,7 +988,22 @@ class ZCCPanel extends LitElement {
     if (this.section === 'battery') rows.sort((a, b) => (a.battery ?? 101) - (b.battery ?? 101));
     const options = (values, selected) => fragments(values.map(([key, label]) => html`<option value="${e(key)}" ?selected=${Boolean(selected === key)}>${e(label)}</option>`));
     const disabled = !this.admin || this._busy;
-    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['z2m-mesh', this.tr('Rete MQTT','MQTT mesh')], ['z2m-history', this.tr('Storico MQTT','MQTT history')], ['multi-anomalies', this.tr('Storico anomalie','Anomaly history')], ['multi-battery', this.tr('Batterie multiprovider','Multiprovider batteries')], ['multiprovider', this.tr('Riepilogo multiprovider','Multiprovider summary')], ['unified', this.tr('Inventario unificato','Unified inventory')], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history','z2m-mesh'].includes(id));
+    const groups = [
+      ['overview',this.tr('Panoramica','Overview'),'multiprovider'],
+      ['devices',this.tr('Dispositivi','Devices'),'unified','z2m'],
+      ['mesh',this.tr('Rete Zigbee','Zigbee network'),'z2m-mesh'],
+      ['battery',this.tr('Batterie','Batteries'),'multi-battery'],
+      ['history',this.tr('Storico','History'),'z2m-history'],
+      ['configuration',this.tr('Configurazioni','Configuration')],
+      ['diagnostics',this.tr('Diagnostica','Diagnostics'),'multi-anomalies'],
+      ['settings',this.tr('Impostazioni','Settings')]
+    ];
+    const mqttConfigured=Array.isArray(this._z2mInventory)&&this._z2mInventory.length>0;
+    const activeGroup=groups.find(g=>g[0]===this.section||g.slice(2).includes(this.section));
+    const tabs=groups.filter(g=>!this._zhaAbsent||g.length>2||g[0]==='settings').map(g=>[this._zhaAbsent&&g.length>2?g[2]:g[0],g[1]]);
+    const activeTab=activeGroup?(this._zhaAbsent&&activeGroup.length>2?activeGroup[2]:activeGroup[0]):this.section;
+    const subnav=activeGroup&&activeGroup.length>2&&(mqttConfigured||this._zhaAbsent||activeGroup[0]==='diagnostics')?html`<div class="z-actions" style="margin:8px 0">${(this._zhaAbsent?activeGroup.slice(2):[activeGroup[0],...activeGroup.slice(2)]).map(id=>html`<cc-ha-action ?disabled=${this.section===id} @click=${()=>this.navigate(id)}>${id==='multi-anomalies'?this.tr('Storico anomalie','Anomaly history'):id==='z2m'?'Zigbee2MQTT':id.startsWith('z2m-')?'Zigbee2MQTT':id===activeGroup[0]?'ZHA':this.tr('Tutte le reti','All networks')}</cc-ha-action>`)}</div>`:nothing;
+
     let body = '';
 
     if (this.section === 'overview') {
@@ -1024,8 +1039,8 @@ class ZCCPanel extends LitElement {
 ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"error")}` : ''}`;
 
     return html`<main class="cc-main" data-section=${this.section} @click=${this.handleClick} @input=${this.handleInput} @change=${this.handleChange} @keydown=${this.handleKey}>
-      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Inventario e diagnostica diretti da ZHA','Direct ZHA inventory and diagnostics')} · v1.1.0 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
-      <label class="cc-mobile-nav">Sezione <select aria-label="Sezione" .value=${this.section} @change=${ev=>this.navigate(ev.target.value)}>${tabs.map(([id,label])=>({id,label})).map(x=>html`<option value=${x.id} ?selected=${x.id===this.section}>${x.label}</option>`)}</select></label><cc-tabs-v320 class="cc-main-tabs" .tabs=${tabs.map(([id, label]) => ({ id, label }))} .active=${this.section} @cc-navigate=${ev => this.navigate(ev.detail.id)}></cc-tabs-v320>
+      <header class="cc-head">${menuMarkup}<div class="cc-title"><h1>Zigbee Control Center</h1><p>${this.tr('Gestione e diagnostica Zigbee','Zigbee management and diagnostics')} · v1.1.0 · UI ${UI_VERSION}</p></div><div class="cc-head-actions"><cc-ha-action id="refresh" ?disabled=${disabled || this._loading}>${icon('refresh')} ${this.tr('Aggiorna inventario','Refresh inventory')}</cc-ha-action><cc-ha-action-primary id="scan" ?disabled=${disabled || this._topologyScanning || this.scanActive}>${icon('access-point')} ${this._topologyScanning ? this.tr('Scansione in corso…','Scan running…') : this.tr('Scansione topologia','Scan topology')}</cc-ha-action-primary>${this.scanControls(false)}</div></header>
+      <label class="cc-mobile-nav">Sezione <select aria-label="Sezione" .value=${this.section} @change=${ev=>this.navigate(ev.target.value)}>${tabs.map(([id,label])=>({id,label})).map(x=>html`<option value=${x.id} ?selected=${x.id===this.section}>${x.label}</option>`)}</select></label><cc-tabs-v320 class="cc-main-tabs" .tabs=${tabs.map(([id, label]) => ({ id, label }))} .active=${activeTab} @cc-navigate=${ev => this.navigate(ev.detail.id)}></cc-tabs-v320>${subnav}
       <div class="cc-stats">${stat(this.tr('Dispositivi','Devices'), ds.length, '', 'mdi:devices', 'all')}${stat(this.tr('Disponibili','Available'), count('online'), 'ok', 'mdi:check-circle-outline', 'online')}${stat(this.tr('Non disponibili','Unavailable'), count('offline'), 'bad', 'mdi:close-circle-outline', 'offline')}${stat('Router', ds.filter(d => d.role === 'Router').length, '', 'mdi:router-wireless', 'router')}${stat(this.tr('Batterie basse','Low batteries'), low.length, 'warn', 'mdi:battery-low', 'low')}${stat(this.tr('Anomalie','Issues'), data.alerts.length, 'warn', 'mdi:alert-outline', 'alert')}</div>
       ${this.section!=='devices'&&this.section!=='battery'?html`<p class="cc-caption">Inventario: ${e(fmt(data.updated))}</p>`:nothing}
       ${!avail ? html`${statusNotice(this._loadError ? e(this._loadError) : 'Inventario ZHA non ancora caricato.',this._loadError?"error":"info")}` : this._loadError ? statusNotice('Inventario non aggiornato: '+this._loadError,'warning') : ''}
