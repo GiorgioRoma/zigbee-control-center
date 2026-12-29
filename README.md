@@ -2,7 +2,7 @@
 
 ![Zigbee Control Center](https://raw.githubusercontent.com/GiorgioRoma/zigbee-control-center/main/custom_components/zigbee_control_center/brand/icon.png)
 
-Home Assistant custom integration · **1.1.0-beta.1 development candidate (native reporting controls require Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2; other stacks fail closed)** · Shared UI 4.11.0 · MIT
+Home Assistant custom integration · **1.1.0 official release (native reporting controls require Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2; other stacks fail closed)** · Shared UI 4.11.0 · MIT
 
 Monitor ZHA and Zigbee2MQTT networks independently or together. Zigbee2MQTT support is experimental and primarily read-only, with explicit network-map requests.
 
@@ -26,9 +26,9 @@ Monitor ZHA and Zigbee2MQTT networks independently or together. Zigbee2MQTT supp
 | Centro diagnostico | Riepilogo anomalie, stato delle sorgenti, esportazione JSON aggregata senza identificativi o testi originali degli errori |
 | Interfaccia | Tema Home Assistant, desktop e mobile, dialog condivisi, accesso amministratore |
 
-Zigbee2MQTT supportato in beta per inventario, telemetria, anomalie e mappe; configurazione avanzata, reporting e OTA restano esclusi. La conferma dello stato Home Assistant non equivale alla conferma radio. 
+Zigbee2MQTT supportato in modalità sperimentale per inventario, telemetria, anomalie e mappe; configurazione avanzata, reporting e OTA restano esclusi. La conferma dello stato Home Assistant non equivale alla conferma radio. 
 
-## Zigbee2MQTT beta setup / Configurazione
+## Zigbee2MQTT experimental setup / Configurazione
 
 Configure Home Assistant MQTT and a working Zigbee2MQTT bridge. Add Zigbee Control Center, open Settings, load MQTT networks, enter a unique network ID and the exact bridge base topic (for example zigbee2mqtt), and save. ZHA is optional. Do not reuse network IDs for different physical networks or configure overlapping base topics.
 
@@ -52,11 +52,11 @@ For upgrades do not delete the existing entry. / Per aggiornare non eliminare la
 |---|---|
 | Home Assistant Core | Declared minimum 2026.10.4; runtime compatibility must be tested separately |
 | frontend, http, panel_custom | Built-in HA dependencies |
-| ZHA | Configured and running, with a compatible coordinator; necessary for Zigbee functionality |
+| ZHA | Configured and running, with a compatible coordinator; necessary for ZHA functionality only |
 | zigpy | Provided by ZHA; do not install or upgrade independently |
 | HACS | Recommended installation/update method; not a runtime dependency |
 
-No extra Python requirements are declared by this integration. ZHA Toolkit is not required. Zigbee2MQTT is not supported. Native managed topology scanning accepts Core 2026.10.4 / ZHA 2.3.1 / zigpy 2.3.0 and Core 2026.12.2 / ZHA 2.5.2 / zigpy 2.5.2; custom reporting and journaled integer ZCL writes require the latter stack. These are code-level version guards, not hardware certification. No separate Control Center Suite installation is required.
+No extra Python requirements are declared by this integration. ZHA Toolkit is not required. Zigbee2MQTT requires a configured Home Assistant MQTT integration and a working bridge; support is experimental and primarily read-only. Native managed topology scanning accepts Core 2026.10.4 / ZHA 2.3.1 / zigpy 2.3.0 and Core 2026.12.2 / ZHA 2.5.2 / zigpy 2.5.2; custom reporting and journaled integer ZCL writes require the latter stack. These are code-level version guards, not hardware certification. No separate Control Center Suite installation is required.
 
 ## Compatibility / Compatibilità
 
