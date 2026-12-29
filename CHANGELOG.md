@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.2 — development candidate
+
+- Exclude offline and unavailable entities from compatible bulk configuration groups.
+- Fix diagnostic view selection and compact diagnostic metrics.
+- Configure automatic scans with one interval dialog; validate 0 or 15–1440 minutes.
+- Sort battery inventory by charge and overview priorities by severity.
+- Manual ZHA scan and preservation of existing LQI samples confirmed on a real installation of 1.1.1; automatic scheduling and 1.1.2 acceptance remain pending.
+- No new Zigbee2MQTT write capabilities.
+
 ## 1.1.1 — development candidate
 
 - Consolidate navigation into eight sections for ZHA and coexistence; hide unsupported ZHA configuration in MQTT-only mode.

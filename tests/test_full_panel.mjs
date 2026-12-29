@@ -35,9 +35,10 @@ try{
  const responses={'tasmota_control_center/inventory':{devices,discovery:{full_minutes:60,known_minutes:2},mqtt:{active:true,total:42},scanning:false},'tasmota_control_center/backup':backups,'tasmota_control_center/ota':{rows:[]},'zha/devices':zdevices,'config/area_registry/list':[{area_id:'first',name:'First floor'},{area_id:'second',name:'Second floor'}],'config/entity_registry/list':[],'zigbee_control_center/history/get':{history:[],meta:{legacy_import:{status:'completed'}}},'zigbee_control_center/scan/status':scan};
  let z2mNetworks=[{network_id:'demo',base_topic:'zigbee2mqtt'}];
  const z2mCalls=[];
+ const scanCalls=[];panel._testScanCalls=scanCalls;
  panel._testZ2mCalls=z2mCalls;
  const z2mResponse=()=>({networks:z2mNetworks.map(n=>({...n})),status:z2mNetworks.map(n=>({network_id:n.network_id,bridge_reported_state:'online',devices:[{name:'MQTT demo sensor',device_id:'0x0011223344556677',battery:0,link_quality:182,availability:'online',telemetry_freshness:{battery:{status:'recent'},link_quality:{status:'stale'},availability:{status:'retained'}}}]}))});
- panel.hass={language:'en',user:{is_admin:true},config:{version:'2026.12.2'},states,areas:{},devices:{},entities:{},callWS:async msg=>['zigbee_control_center/z2m/networks/get','zigbee_control_center/z2m/networks/status'].includes(msg.type)?z2mResponse():msg.type==='zigbee_control_center/z2m/networks/save'?(z2mCalls.push(msg),z2mNetworks=msg.networks.map(n=>({...n})),z2mResponse()):msg.type==='zigbee_control_center/z2m/topology'?{networks:[{network_id:'demo',busy:false,map:{received_at:100,nodes:[{device_id:'0x0011223344556677',role:'Coordinator'},{device_id:'0x0011223344556688',role:'Router'},{device_id:'0x0011223344556699',role:'EndDevice'}],links:[{source:'0x0011223344556677',target:'0x0011223344556688',link_quality:62}]}},{network_id:'garage',busy:false,map:null}]}:msg.type==='zigbee_control_center/multiprovider/anomalies'?{active:{[JSON.stringify(['zigbee2mqtt','demo','0x0011223344556677','low_battery'])]:{opened_at:100}},history:[{key:JSON.stringify(['zha','default','sensor.battery','low_battery']),time:90,state:'resolved'}],pending:{}}:msg.type.endsWith('/anomalies')?anomalies:msg.type.endsWith('/configuration_history')?journal:responses[msg.type]??{},callService:async()=>{}};
+ panel.hass={language:'en',user:{is_admin:true},config:{version:'2026.12.2'},states,areas:{},devices:{},entities:{},callWS:async msg=>msg.type==='zigbee_control_center/scan/configure'?(scanCalls.push(msg),{...scan,auto_enabled:msg.enabled,interval_minutes:msg.minutes}):['zigbee_control_center/z2m/networks/get','zigbee_control_center/z2m/networks/status'].includes(msg.type)?z2mResponse():msg.type==='zigbee_control_center/z2m/networks/save'?(z2mCalls.push(msg),z2mNetworks=msg.networks.map(n=>({...n})),z2mResponse()):msg.type==='zigbee_control_center/z2m/topology'?{networks:[{network_id:'demo',busy:false,map:{received_at:100,nodes:[{device_id:'0x0011223344556677',role:'Coordinator'},{device_id:'0x0011223344556688',role:'Router'},{device_id:'0x0011223344556699',role:'EndDevice'}],links:[{source:'0x0011223344556677',target:'0x0011223344556688',link_quality:62}]}},{network_id:'garage',busy:false,map:null}]}:msg.type==='zigbee_control_center/multiprovider/anomalies'?{active:{[JSON.stringify(['zigbee2mqtt','demo','0x0011223344556677','low_battery'])]:{opened_at:100}},history:[{key:JSON.stringify(['zha','default','sensor.battery','low_battery']),time:90,state:'resolved'}],pending:{}}:msg.type.endsWith('/anomalies')?anomalies:msg.type.endsWith('/configuration_history')?journal:responses[msg.type]??{},callService:async()=>{}};
  document.body.append(panel);
  if(n==='tasmota'){panel.data=devices;panel.backups=backups;panel.ota={rows:[]};panel.mqtt={active:true,total:42};}
  else{panel._zhaDevices=zdevices;panel._areas={first:'First floor',second:'Second floor'};panel._scanState=scan;}
@@ -63,6 +64,17 @@ try{
  if(captureSections.has(section)) await page.screenshot({path:resolve(output,section+'-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  }
  await page.evaluate(async tag=>{const p=document.querySelector(tag);p.section='settings';p.requestUpdate();await p.updateComplete;},tag);
+ await page.locator('#scan-interval').fill('60');
+ await page.locator('#scan-auto-config').click();
+ await page.waitForFunction(tag=>document.querySelector(tag)._testScanCalls.length===1,tag);
+ assert.deepEqual(await page.evaluate(tag=>document.querySelector(tag)._testScanCalls[0],tag),{type:'zigbee_control_center/scan/configure',enabled:true,minutes:60});
+ await page.locator('#scan-interval').fill('0');
+ await page.locator('#scan-auto-config').click();
+ await page.waitForFunction(tag=>document.querySelector(tag)._testScanCalls.length===2,tag);
+ assert.equal(await page.evaluate(tag=>document.querySelector(tag)._testScanCalls[1].enabled,tag),false);
+ await page.evaluate(async tag=>{const p=document.querySelector(tag);p.navigate('battery');await p.updateComplete;},tag);
+ assert.equal(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelector('#litInventory').sort,tag),'battery');
+ await page.evaluate(async tag=>{const p=document.querySelector(tag);p.navigate('settings');await p.updateComplete;},tag);
  await page.getByText('Load configuration',{exact:true}).click();
  await page.waitForFunction(tag=>document.querySelector(tag)._z2mDraft?.length===1,tag);
  await page.getByText('Add network',{exact:true}).click();
