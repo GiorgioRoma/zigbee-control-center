@@ -64,14 +64,12 @@ try{
  if(captureSections.has(section)) await page.screenshot({path:resolve(output,section+'-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  }
  await page.evaluate(async tag=>{const p=document.querySelector(tag);p.section='settings';p.requestUpdate();await p.updateComplete;},tag);
+ await page.locator('#scan-interval').fill('60');
  await page.locator('#scan-auto-config').click();
- await page.getByLabel('Minuti',{exact:true}).fill('60');
- await page.locator('#ccPrompt cc-ha-action').last().click();
  await page.waitForFunction(tag=>document.querySelector(tag)._testScanCalls.length===1,tag);
  assert.deepEqual(await page.evaluate(tag=>document.querySelector(tag)._testScanCalls[0],tag),{type:'zigbee_control_center/scan/configure',enabled:true,minutes:60});
+ await page.locator('#scan-interval').fill('0');
  await page.locator('#scan-auto-config').click();
- await page.getByLabel('Minuti',{exact:true}).fill('0');
- await page.locator('#ccPrompt cc-ha-action').last().click();
  await page.waitForFunction(tag=>document.querySelector(tag)._testScanCalls.length===2,tag);
  assert.equal(await page.evaluate(tag=>document.querySelector(tag)._testScanCalls[1].enabled,tag),false);
  await page.evaluate(async tag=>{const p=document.querySelector(tag);p.navigate('battery');await p.updateComplete;},tag);
