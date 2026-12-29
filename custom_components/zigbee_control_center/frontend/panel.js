@@ -891,21 +891,14 @@ class ZCCPanel extends LitElement {
       </div>
       <p>${this.tr('Dispositivi ricevuti','Received devices')}: ${all.length} · ${this.tr('Risultati','Results')}: ${rows.length}</p>
       ${!rows.length?html`<p>${this.tr('Nessun dispositivo corrispondente','No matching inventory devices')}</p>`:nothing}
-      <div class="z-alerts">${rows.map(d=>html`<cc-ha-card class="cc-card">
-        <strong>${d.name}</strong><small>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</small>
-        <small>${d.device_id}</small><small>${d.manufacturer||'—'} · ${d.model||'—'} · ${d.role}</small>
-        ${d.provider==='zigbee2mqtt'?html`
-          ${this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),d.battery===null?null:d.battery+'%')}
-          ${this.z2mTelemetryField(d,'link_quality','LQI',d.link_quality===null?null:d.link_quality+' / 255')}
-          ${this.z2mTelemetryField(d,'availability',this.tr('Disponibilità riportata','Reported availability'),d.availability)}
-        `:html`
-          <span>${this.tr('Batteria','Battery')}: ${d.battery===null?'—':d.battery+'%'}</span>
-          <span>LQI: ${d.link_quality===null?'—':d.link_quality+' / 255'}</span>
-          <span>${this.tr('Disponibilità riportata','Reported availability')}: ${d.availability||'—'}</span>
-          <small>${this.tr('Dati inventario ZHA; freschezza non classificata','ZHA inventory data; freshness not classified')}</small>
-        `}
-        <small>${this.tr('Connettività effettiva non verificata','Live connectivity not verified')}</small>
-      </cc-ha-card>`)}</div>
+      <div class="cc-table-wrap z-table"><table><thead><tr>${[this.tr('Dispositivo','Device'),'Provider',this.tr('Rete','Network'),this.tr('Tipo','Type'),this.tr('Stato','Status'),this.tr('Batteria','Battery'),'LQI'].map(label=>html`<th>${label}</th>`)}</tr></thead><tbody>${rows.map(d=>html`<tr>
+        <td>${d.provider==='zha'?html`<button class="z-device" @click=${()=>this.go(d.device_id)}>${d.name}</button>`:html`<strong>${d.name}</strong>`}<div class="cc-caption">${d.manufacturer||'—'} · ${d.model||'—'}</div><div class="cc-caption">${d.device_id}</div></td>
+        <td>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'}</td><td>${d.network_id}</td><td>${roleLabel(d.role)}</td>
+        <td>${d.provider==='zigbee2mqtt'?this.z2mTelemetryField(d,'availability',this.tr('Stato','Status'),d.availability):statusLabel(d.availability||'unknown')}</td>
+        <td>${d.provider==='zigbee2mqtt'?this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),d.battery===null?null:d.battery+'%'):d.battery===null?'—':d.battery+'%'}</td>
+        <td>${d.provider==='zigbee2mqtt'?this.z2mTelemetryField(d,'link_quality','LQI',d.link_quality===null?null:d.link_quality+' / 255'):d.link_quality??'—'}</td>
+      </tr>`)}</tbody></table></div>
+      <p class="cc-caption">${this.tr('Connettività effettiva non verificata','Live connectivity not verified')}</p>
     </cc-ha-card>`;
   }
 
