@@ -795,10 +795,7 @@ class ZCCPanel extends LitElement {
         ${select(this.tr('Livello batteria','Battery level'),this._batteryLevel||'known',[['known',this.tr('Valori noti','Known values')],['low',this.tr('Scariche (≤20%)','Low (≤20%)')],['unknown',this.tr('Valori assenti','Missing values')]],v=>this._batteryLevel=v)}
       </div>
       <p>${this.tr('Batterie scariche','Low batteries')}: ${known.filter(d=>d.battery<=20).length} / ${known.length} · ${this.tr('Valori assenti','Missing values')}: ${scoped.length-known.length}</p>
-      <div class="z-alerts">${rows.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.name}</strong><small>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</small>
-        ${d.provider==='zigbee2mqtt'?this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),d.battery===null?null:d.battery+'%'):html`<span>${this.tr('Batteria','Battery')}: ${d.battery===null?'—':d.battery+'%'}</span><small>${this.tr('Freschezza non classificata','Freshness not classified')}</small>`}
-        ${d.battery!==null&&d.battery<=20?html`<small>${this.tr('Batteria scarica riportata','Reported low battery')}</small>`:nothing}
-      </cc-ha-card>`)}</div>
+      <div class="cc-table-wrap z-table"><table><thead><tr><th>${this.tr('Dispositivo','Device')}</th><th>Provider</th><th>${this.tr('Rete','Network')}</th><th>${this.tr('Batteria','Battery')}</th><th>${this.tr('Qualità del dato','Data quality')}</th></tr></thead><tbody>${rows.map(d=>html`<tr><td><strong class="z-device">${d.name}</strong></td><td>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'}</td><td>${d.network_id}</td><td><span class="z-meter"><span class="z-track"><span style=${'display:block;height:100%;width:'+(d.battery??0)+'%;background:'+(d.battery<=20?'var(--cc-warning)':'var(--cc-success)')}></span></span><strong>${d.battery===null?'—':d.battery+'%'}</strong></span></td><td>${d.provider==='zigbee2mqtt'?this.z2mTelemetryField(d,'battery',this.tr('Batteria','Battery'),d.battery===null?null:d.battery+'%'):this.tr('Inventario ZHA','ZHA inventory')}</td></tr>`)}</tbody></table></div>
       ${!rows.length?html`<p>${this.tr('Nessun dispositivo corrispondente','No matching inventory devices')}</p>`:nothing}
     </cc-ha-card>`;
   }
