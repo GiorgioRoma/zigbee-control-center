@@ -2,7 +2,7 @@
 
 ![Zigbee Control Center](https://raw.githubusercontent.com/GiorgioRoma/zigbee-control-center/main/custom_components/zigbee_control_center/brand/icon.png)
 
-Home Assistant custom integration · **1.1.0 official release (native reporting controls require Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2; other stacks fail closed)** · Shared UI 4.11.0 · MIT
+Home Assistant custom integration · **1.1.1 development candidate (native reporting controls require Core 2026.12.2, ZHA 2.5.2 and zigpy 2.5.2; other stacks fail closed)** · Shared UI 4.11.0 · MIT
 
 Monitor ZHA and Zigbee2MQTT networks independently or together. Zigbee2MQTT support is experimental and primarily read-only, with explicit network-map requests.
 

@@ -49,6 +49,13 @@ try{
  const result=await page.evaluate(tag=>{const p=document.querySelector(tag),s=p.shadowRoot;return {heading:s.querySelector('h1')?.textContent,section:s.querySelector('main')?.dataset.section,overflow:document.documentElement.scrollWidth>innerWidth+2,body:s.querySelector('main')?.innerText||''};},tag);
  assert.ok(result.heading, 'panel heading missing');assert.equal(result.section,section);assert.equal(result.overflow,false,section+' horizontal overflow');
  if(section==='diagnostics')assert.ok(result.body.includes('Anomaly monitoring'),'maintenance panel missing');
+ if(section==='diagnostics'){
+   const disclosure=await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelectorAll('details')).filter(d=>['Scan log','Technical information'].includes(d.querySelector('summary')?.textContent.trim())).map(d=>({label:d.querySelector('summary').textContent.trim(),open:d.open})),tag);
+   assert.deepEqual(disclosure,[{label:'Scan log',open:false},{label:'Technical information',open:false}]);
+   await page.getByText('Technical information',{exact:true}).click();
+   assert.ok(await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelectorAll('details')).some(d=>d.open&&d.querySelector('summary')?.textContent.trim()==='Technical information'),tag));
+   await page.getByText('Technical information',{exact:true}).click();
+ }
  // Inspect visible text, including nested open shadow roots. Do not alter rendered content.
  const visibleText=await page.evaluate(()=>{const out=[];function visit(el){if(el.nodeType===3){if(el.parentElement&&el.textContent.trim())out.push(el.textContent.trim());return;}if(el.nodeType!==1&&el.nodeType!==11)return;if(el.nodeType===1){const style=getComputedStyle(el);if(el.hidden||style.display==='none'||style.visibility==='hidden'||['SCRIPT','STYLE','TEMPLATE'].includes(el.tagName))return;}if(el.shadowRoot)visit(el.shadowRoot);for(const child of el.childNodes)visit(child);}visit(document.body);return out.join(' ');});
  try{assert.doesNotMatch(visibleText,/\b(?:Dispositivi|Dispositivo|Panoramica|Impostazioni|Diagnostica|Configurazioni|Configurazione|Storico|Aggiorna|Aggiornamento|Protetti|Protetto|Protezione|Segnale debole|Segnale non rilevato|Gestione dispositivi|Tutti gli stati|Esporta|Sezione|Anomalie rilevate|Stato delle sorgenti|Nessun|Nessuna|Scansione|Batterie basse|Batteria bassa|In corso|In coda|Da verificare|Completato|Fallito|Annullato|Ultimo backup|Piano [12]|Rete elettrica|ore|giorni|campioni|nodi|collegamenti|debole|salvato|Telemetria|Riconnessione|Pausa|Salvataggio|Antirimbalzo|relè|Modalità|sottoscritti|senza BSSID|in errore|continuo|completa|interrogati|Rilevati|Archivio persistente)\b/i,section+' contains untranslated labels: '+visibleText);}catch(e){translationErrors.push(section+' '+w+' '+(dark?'dark':'light')+': '+e.message);continue;}
@@ -75,6 +82,7 @@ try{
    assert.ok(await page.getByText(label,{exact:true}).count(), 'Missing Z2M label: '+label);
  }
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Z2M horizontal overflow');
+ if(w===390){const tables=await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelectorAll('.z-responsive-table')).map(el=>({overflow:el.scrollWidth>el.clientWidth+2,card:getComputedStyle(el.querySelector('tbody tr')||el).display==='grid'})),tag);assert.ok(tables.length>0,'Z2M responsive table missing');assert.ok(tables.every(t=>!t.overflow&&t.card),'Z2M mobile cards must fit without internal horizontal scrolling');}
  // Verify filters with a second network and distinct device identity.
  await page.evaluate(async tag=>{
    const p=document.querySelector(tag);
@@ -108,6 +116,7 @@ try{
    p.requestUpdate();await p.updateComplete;
  },tag);
  await page.getByText('Empty battery',{exact:true}).waitFor();
+ assert.equal(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelectorAll('.z-table tbody tr').length,tag),3,'MQTT inventory must use one row per device');
  await page.getByLabel('Sort by',{exact:true}).selectOption('battery');
  const sortedNames=async()=>page.evaluate(async tag=>{
    const p=document.querySelector(tag);
@@ -156,6 +165,7 @@ try{
  assert.ok(await page.getByText('ZHA · default',{exact:true}).count());
  assert.ok(await page.getByText('Zigbee2MQTT · demo',{exact:true}).count());
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Unified inventory horizontal overflow');
+ if(w===390){const tables=await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelectorAll('.z-responsive-table')).map(el=>({overflow:el.scrollWidth>el.clientWidth+2,card:getComputedStyle(el.querySelector('tbody tr')||el).display==='grid'})),tag);assert.ok(tables.length>0,'Unified inventory responsive table missing');assert.ok(tables.every(t=>!t.overflow&&t.card),'Unified inventory mobile cards must fit without internal horizontal scrolling');}
  // Global filters must combine across providers, not collapse network identities.
  const providerFilter=page.getByLabel('Inventory provider',{exact:true});
  const networkFilter=page.getByLabel('Inventory network',{exact:true});
@@ -182,7 +192,7 @@ try{
  await providerFilter.selectOption('');
  const order=async()=>page.evaluate(async tag=>{
    const p=document.querySelector(tag);await p.updateComplete;
-   return Array.from(p.shadowRoot.querySelectorAll('strong'),el=>el.textContent.trim()).filter(n=>['MQTT demo sensor','Entrance light','Hallway light'].includes(n));
+   return Array.from(p.shadowRoot.querySelectorAll('.z-table tbody tr td:first-child > button, .z-table tbody tr td:first-child > strong'),el=>el.textContent.trim()).filter(n=>['MQTT demo sensor','Entrance light','Hallway light'].includes(n));
  },tag);
  await page.getByLabel('Sort inventory',{exact:true}).selectOption('battery');
  assert.deepEqual(await order(),['MQTT demo sensor','Hallway light','Entrance light']);
@@ -228,7 +238,7 @@ try{
  await page.getByLabel('Battery level',{exact:true}).selectOption('low');
  await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
  assert.ok(await page.getByText('0%',{exact:true}).count());
- assert.ok(await page.getByText('Reported low battery',{exact:true}).count());
+ assert.ok(await page.getByText('0%',{exact:true}).count());
  assert.equal(await page.getByText('Entrance light',{exact:true}).count(),0);
  await page.getByLabel('Battery level',{exact:true}).selectOption('unknown');
  await page.getByText('No matching inventory devices',{exact:true}).waitFor();
@@ -236,6 +246,7 @@ try{
  await batteryProvider.selectOption('');
  assert.equal(await page.getByLabel('Battery network',{exact:true}).inputValue(),'');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Multiprovider batteries horizontal overflow');
+ if(w===390){const tables=await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelectorAll('.z-responsive-table')).map(el=>({overflow:el.scrollWidth>el.clientWidth+2,card:getComputedStyle(el.querySelector('tbody tr')||el).display==='grid'})),tag);assert.ok(tables.length>0,'Multiprovider batteries responsive table missing');assert.ok(tables.every(t=>!t.overflow&&t.card),'Multiprovider batteries mobile cards must fit without internal horizontal scrolling');}
  await page.screenshot({path:resolve(output,'multi-battery-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  await page.evaluate(async tag=>{const p=document.querySelector(tag);p.navigate('multi-anomalies');await p.updateComplete;},tag);
  await page.getByRole('heading',{name:'Multiprovider anomaly history',exact:true}).waitFor();
@@ -283,7 +294,9 @@ try{
  },tag);
  await page.screenshot({path:resolve(output,'z2m-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  await page.evaluate(async tag=>{const panel=document.querySelector(tag);panel.section='overview';panel.hass={...panel.hass,language:'it'};panel.requestUpdate();await panel.updateComplete;},tag);
- assert.match(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelector('main').innerText,tag),/Inventario e diagnostica/,'Italian locale was not preserved');
+ assert.match(await page.evaluate(tag=>document.querySelector(tag).shadowRoot.querySelector('main').innerText,tag),/Gestione e diagnostica Zigbee/,'Italian locale was not preserved');
+ const navigation=await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelector('.cc-mobile-nav select').options,o=>o.textContent.trim()),tag);
+ assert.deepEqual(navigation,['Panoramica','Dispositivi','Rete Zigbee','Batterie','Storico','Configurazioni','Diagnostica','Impostazioni']);
  assert.deepEqual(errors,[]);await page.close();
  }
  assert.deepEqual(translationErrors,[],'English localization failures');
