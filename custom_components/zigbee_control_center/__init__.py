@@ -495,17 +495,19 @@ async def websocket_anomalies(hass,connection,msg):
 
 
 @websocket_api.require_admin
-@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/multiprovider/anomalies"})
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/multiprovider/anomalies", probatio.Optional("notify"): bool})
 @websocket_api.async_response
 async def websocket_multiprovider_anomalies(hass, connection, msg):
     monitor = hass.data.get(DOMAIN, {}).get("multiprovider_anomalies")
     if monitor is None:
         connection.send_error(msg["id"], "not_ready", "Multiprovider anomaly monitor unavailable")
         return
+    if "notify" in msg:
+        await monitor.configure_notifications(msg["notify"])
     snapshot = monitor.snapshot()
     connection.send_result(msg["id"], {
         "active": snapshot["active"], "history": snapshot["history"],
-        "pending": snapshot["pending"],
+        "pending": snapshot["pending"], "notify": snapshot["notify"],
     })
 
 
@@ -640,7 +642,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if domain_data.get("multiprovider_anomalies") is not persistent:
                 return
             try:
-                await persistent.observe(await collect_multiprovider_samples(hass, z2m_manager), time.time())
+                async def notify_transition(event):
+                    import hashlib
+                    notification_id = DOMAIN + "_multi_" + hashlib.sha256(event["key"].encode()).hexdigest()[:24]
+                    if event["state"] == "resolved":
+                        await hass.services.async_call("persistent_notification", "dismiss", {"notification_id": notification_id}, blocking=True)
+                    else:
+                        await hass.services.async_call("persistent_notification", "create", {
+                            "notification_id": notification_id,
+                            "title": "Zigbee Control Center",
+                            "message": event["key"] + ": confirmed observation",
+                        }, blocking=True)
+                await persistent.observe(await collect_multiprovider_samples(hass, z2m_manager), time.time(), notify_transition)
             except Exception:
                 logging.getLogger(__name__).warning("Multiprovider anomaly collection failed")
         entry.async_on_unload(async_track_time_interval(hass, tick_multiprovider, timedelta(minutes=5)))
