@@ -1,5 +1,8 @@
 """Read-only Zigbee2MQTT subscriptions using Home Assistant MQTT."""
 import json
+import asyncio
+import uuid
+from .z2m_topology import normalize_topology
 from copy import deepcopy
 import time
 from homeassistant.components import mqtt
@@ -8,7 +11,7 @@ from .z2m_telemetry import normalize_telemetry, telemetry_freshness
 
 
 class Z2MSubscription:
-    """One explicitly configured bridge; never publishes MQTT messages."""
+    """One configured bridge; only explicit network map requests publish."""
 
     def __init__(self, hass, network_id: str, base_topic: str):
         if not isinstance(base_topic, str) or not base_topic or any(
@@ -25,6 +28,9 @@ class Z2MSubscription:
         self._devices = None
         self._bridge_state = None
         self._error = None
+        self._map_future = None
+        self._map = None
+        self._map_last_request = None
 
     def snapshot(self):
         devices = deepcopy(self._devices)
@@ -62,6 +68,62 @@ class Z2MSubscription:
         except BaseException:
             self.close()
             raise
+
+    def topology_snapshot(self):
+        return {"network_id": self.network_id, "busy": self._map_future is not None,
+                "map": deepcopy(self._map)}
+
+    async def request_topology(self):
+        if not self._active:
+            raise RuntimeError("Network unavailable")
+        if self._map_future is not None:
+            raise RuntimeError("Scan already running")
+        now = time.monotonic()
+        if self._map_last_request is not None and now - self._map_last_request < 120:
+            raise RuntimeError("Scan cooldown")
+        transaction = uuid.uuid4().hex
+        future = asyncio.get_running_loop().create_future()
+        self._map_future = future
+        self._map_last_request = now
+        unsubscribe = None
+
+        async def response(message):
+            if future.done() or not self._active or getattr(message, "retain", None) is not False:
+                return
+            try:
+                payload = message.payload
+                if not isinstance(payload, str) or len(payload.encode("utf-8")) > 4 * 1024 * 1024:
+                    return
+                parsed = json.loads(payload)
+                if not isinstance(parsed, dict) or parsed.get("transaction") != transaction:
+                    return
+                result = normalize_topology(payload, self.network_id)
+            except (ValueError, TypeError) as exc:
+                future.set_exception(exc)
+            else:
+                future.set_result(result)
+
+        try:
+            async with asyncio.timeout(90):
+                unsubscribe = await mqtt.async_subscribe(
+                    self.hass, f"{self.base_topic}/bridge/response/networkmap", response, qos=0)
+                if not self._active or future.cancelled():
+                    raise RuntimeError("Network unavailable")
+                await mqtt.async_publish(self.hass, f"{self.base_topic}/bridge/request/networkmap",
+                                         json.dumps({"type": "raw", "routes": False, "transaction": transaction}),
+                                         qos=0, retain=False)
+                result = await future
+                result["received_at"] = time.time()
+                self._map = result
+                return self.topology_snapshot()["map"]
+        finally:
+            if unsubscribe is not None:
+                unsubscribe()
+            if not future.done():
+                future.cancel()
+            elif not future.cancelled():
+                future.exception()
+            self._map_future = None
 
     async def _on_devices(self, message):
         if not self._active:
@@ -122,6 +184,8 @@ class Z2MSubscription:
 
     def close(self):
         self._active = False
+        if self._map_future is not None:
+            self._map_future.cancel()
         self._bridge_state = None
         callbacks, self._unsub = self._unsub, []
         for unsubscribe in callbacks:
