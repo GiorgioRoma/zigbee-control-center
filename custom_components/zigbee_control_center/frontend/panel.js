@@ -618,17 +618,21 @@ class ZCCPanel extends LitElement {
     const rows=this._z2mHistory||[];
     const keys=[...new Set(rows.map(r=>JSON.stringify([r.network_id,r.device_id])))];
     const selected=keys.includes(this._z2mHistoryDevice)?this._z2mHistoryDevice:keys[0];
-    const samples=rows.filter(r=>JSON.stringify([r.network_id,r.device_id])===selected);
+    const days=Number(this._z2mHistoryDays||0);
+    const cutoff=days?Date.now()/1000-days*86400:0;
+    const samples=rows.filter(r=>JSON.stringify([r.network_id,r.device_id])===selected&&r.time>=cutoff);
     const chart=(field,max,label)=>{
       const points=samples.filter(r=>r.field===field).sort((a,b)=>a.time-b.time);
       const first=points[0]?.time||0,last=points.at(-1)?.time||first;
+      const values=points.map(p=>p.value), threshold=field==='battery'?20:80;
       return html`<h3>${label}</h3>${points.length?html`
         <svg viewBox="0 0 320 120" style="width:100%;max-height:200px" role="img" aria-label=${label}>
           <path d="M25 5 V100 H315" stroke="currentColor" fill="none" opacity=".5"></path>
           <text x="0" y="12" font-size="9" fill="currentColor">${max}</text><text x="8" y="100" font-size="9" fill="currentColor">0</text>
+          <line x1="25" x2="315" y1=${100-95*threshold/max} y2=${100-95*threshold/max} stroke="var(--error-color)" stroke-dasharray="4 4"></line>
           <polyline fill="none" stroke="var(--primary-color)" stroke-width="2" points=${points.map(p=>[25+290*(p.time-first)/Math.max(1,last-first),100-95*p.value/max].join(',')).join(' ')}></polyline>
           ${points.length===1?html`<circle cx="25" cy=${100-95*points[0].value/max} r="3" fill="var(--primary-color)"></circle>`:nothing}
-        </svg><small>${new Date(first*1000).toLocaleString()} — ${new Date(last*1000).toLocaleString()} · ${points.length} ${this.tr('campioni','samples')}</small>
+        </svg><small>${new Date(first*1000).toLocaleString()} — ${new Date(last*1000).toLocaleString()} · ${points.length} ${this.tr('campioni','samples')}</small><div class="z-actions"><span>${this.tr('Minimo','Minimum')}: ${Math.min(...values)}</span><span>${this.tr('Media','Average')}: ${(values.reduce((a,b)=>a+b,0)/values.length).toFixed(1)}</span><span>${this.tr('Massimo','Maximum')}: ${Math.max(...values)}</span><span>${this.tr('Soglia attenzione','Attention threshold')}: ${threshold}</span></div>
       `:html`<p>${this.tr('Nessun campione','No samples')}</p>`}`;
     };
     return html`<cc-ha-card class="cc-card"><h2>${this.tr('Storico telemetria Zigbee2MQTT','Zigbee2MQTT telemetry history')}</h2>
@@ -636,6 +640,7 @@ class ZCCPanel extends LitElement {
       ${this._z2mHistoryError?html`<p role="alert">${this.tr('Storico non disponibile','History unavailable')}</p>`:nothing}
       ${!this._z2mHistory?html`<p>${this.tr('Storico non ancora acquisito','History not yet loaded')}</p>`:nothing}
       <label>${this.tr('Rete e dispositivo','Network and device')} <select aria-label=${this.tr('Rete e dispositivo','Network and device')} .value=${selected||''} @change=${ev=>{this._z2mHistoryDevice=ev.target.value;this.requestUpdate();}}>${keys.map(k=>html`<option value=${k} ?selected=${k===selected}>${JSON.parse(k).join(' · ')}</option>`)}</select></label>
+      <label>${this.tr('Periodo storico','History period')} <select aria-label=${this.tr('Periodo storico','History period')} .value=${String(days)} @change=${ev=>{this._z2mHistoryDays=ev.target.value;this.requestUpdate();}}>${[[0,this.tr('Tutto','All')],[1,'24 h'],[7,this.tr('7 giorni','7 days')],[30,this.tr('30 giorni','30 days')]].map(([v,n])=>html`<option value=${v} ?selected=${v===days}>${n}</option>`)}</select></label>
       ${chart('battery',100,this.tr('Batteria (%)','Battery (%)'))}
       ${chart('link_quality',255,'LQI')}
       <p class="cc-caption">${this.tr('Campioni MQTT acquisiti, non misure continue.','Collected MQTT samples, not continuous measurements.')}</p>
