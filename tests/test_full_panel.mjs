@@ -218,6 +218,29 @@ try{
  await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
  assert.equal(await providerFilter.inputValue(),'');
  assert.equal(await page.getByLabel('Reported availability',{exact:true}).inputValue(),'');
+ await page.evaluate(async tag=>{
+   const p=document.querySelector(tag);p.navigate('multi-battery');await p.updateComplete;
+ },tag);
+ await page.getByRole('heading',{name:'Multiprovider batteries',exact:true}).waitFor();
+ const batteryProvider=page.getByLabel('Battery provider',{exact:true});
+ await batteryProvider.selectOption('zigbee2mqtt');
+ await page.getByLabel('Battery network',{exact:true}).selectOption(JSON.stringify(['zigbee2mqtt','demo']));
+ await page.getByLabel('Battery level',{exact:true}).selectOption('low');
+ await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
+ assert.ok(await page.getByText('0%',{exact:true}).count());
+ assert.ok(await page.getByText('Reported low battery',{exact:true}).count());
+ assert.equal(await page.getByText('Entrance light',{exact:true}).count(),0);
+ await page.getByLabel('Battery level',{exact:true}).selectOption('unknown');
+ await page.getByText('No matching inventory devices',{exact:true}).waitFor();
+ await page.getByLabel('Battery level',{exact:true}).selectOption('known');
+ await batteryProvider.selectOption('');
+ assert.equal(await page.getByLabel('Battery network',{exact:true}).inputValue(),'');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Multiprovider batteries horizontal overflow');
+ await page.screenshot({path:resolve(output,'multi-battery-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
+ await page.evaluate(async tag=>{
+   const p=document.querySelector(tag);p.navigate('unified');await p.updateComplete;
+ },tag);
+ await page.getByText('MQTT demo sensor',{exact:true}).waitFor();
  await page.screenshot({path:resolve(output,'unified-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  await page.evaluate(async tag=>{
    const p=document.querySelector(tag);
@@ -235,5 +258,5 @@ try{
  assert.deepEqual(errors,[]);await page.close();
  }
  assert.deepEqual(translationErrors,[],'English localization failures');
- console.log('PASS all dashboard sections in English; Italian locale preserved; 28 screenshots');
+ console.log('PASS all dashboard sections in English; Italian locale preserved; 32 screenshots');
 }finally{await browser.close();server.close();}
