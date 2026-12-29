@@ -19,6 +19,8 @@ from .providers import discover_providers
 from .z2m_manager import Z2MManager
 from .z2m_store import Z2MConfigStore
 from .z2m_history import Z2MHistory
+from .z2m_topology_history import TopologyHistory
+from .z2m_topology import compare_topology
 from .scan_manager import ScanManager
 from .anomaly_monitor import AnomalyMonitor
 from .multiprovider_anomalies import MultiproviderAnomalies
@@ -547,6 +549,12 @@ async def websocket_z2m_topology_scan(hass, connection, msg):
         return
     try:
         result = await manager.request_topology(msg["network_id"])
+        archive = hass.data.get(DOMAIN, {}).get("z2m_topology_history")
+        if archive is not None:
+            try:
+                await archive.append(result)
+            except Exception:
+                logging.getLogger(__name__).warning("Topology archive save failed")
     except TimeoutError:
         connection.send_error(msg["id"], "scan_timeout", "Network map request timed out")
     except RuntimeError:
@@ -557,6 +565,22 @@ async def websocket_z2m_topology_scan(hass, connection, msg):
         connection.send_error(msg["id"], "scan_failed", "Network map request failed")
     else:
         connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/z2m/topology/history",
+    probatio.Required("network_id"): str,
+})
+@websocket_api.async_response
+async def websocket_z2m_topology_history(hass, connection, msg):
+    archive = hass.data.get(DOMAIN, {}).get("z2m_topology_history")
+    if archive is None:
+        connection.send_error(msg["id"], "not_ready", "Topology archive unavailable")
+        return
+    maps = archive.snapshot(msg["network_id"])
+    connection.send_result(msg["id"], {"maps": maps, "limit": archive.LIMIT,
+        "comparison": compare_topology(maps[-2], maps[-1]) if len(maps) >= 2 else None})
 
 
 async def collect_multiprovider_samples(hass, manager):
@@ -628,6 +652,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, websocket_z2m_history)
         websocket_api.async_register_command(hass, websocket_z2m_topology)
         websocket_api.async_register_command(hass, websocket_z2m_topology_scan)
+        websocket_api.async_register_command(hass, websocket_z2m_topology_history)
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
         websocket_api.async_register_command(hass, websocket_read_reporting)
@@ -682,6 +707,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await z2m_manager.close()
         domain_data["z2m_startup_error"] = "network_start_failed"
         logging.getLogger(__name__).warning("Zigbee2MQTT network startup failed")
+    topology_history = TopologyHistory(hass)
+    try:
+        await topology_history.load()
+    except Exception:
+        logging.getLogger(__name__).warning("Topology archive unavailable")
+    else:
+        domain_data["z2m_topology_history"] = topology_history
     telemetry_history = Z2MHistory(hass)
     try:
         await telemetry_history.load()
@@ -727,6 +759,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    topology_history = hass.data[DOMAIN].pop("z2m_topology_history", None)
+    if topology_history is not None:
+        async with topology_history.lock:
+            pass
     telemetry_history = hass.data[DOMAIN].pop("z2m_history", None)
     if telemetry_history is not None:
         async with telemetry_history.lock:
