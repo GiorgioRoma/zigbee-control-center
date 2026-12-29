@@ -523,6 +523,42 @@ async def websocket_z2m_history(hass, connection, msg):
     connection.send_result(msg["id"], {"rows": history.snapshot(), "limit": history.LIMIT})
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command({probatio.Required("type"): f"{DOMAIN}/z2m/topology"})
+@websocket_api.async_response
+async def websocket_z2m_topology(hass, connection, msg):
+    manager = hass.data.get(DOMAIN, {}).get("z2m_manager")
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Z2M manager unavailable")
+        return
+    connection.send_result(msg["id"], {"networks": manager.topology_snapshots()})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({
+    probatio.Required("type"): f"{DOMAIN}/z2m/topology/scan",
+    probatio.Required("network_id"): str,
+})
+@websocket_api.async_response
+async def websocket_z2m_topology_scan(hass, connection, msg):
+    manager = hass.data.get(DOMAIN, {}).get("z2m_manager")
+    if manager is None:
+        connection.send_error(msg["id"], "not_ready", "Z2M manager unavailable")
+        return
+    try:
+        result = await manager.request_topology(msg["network_id"])
+    except TimeoutError:
+        connection.send_error(msg["id"], "scan_timeout", "Network map request timed out")
+    except RuntimeError:
+        connection.send_error(msg["id"], "scan_unavailable", "Network unavailable, busy or cooling down")
+    except ValueError:
+        connection.send_error(msg["id"], "invalid_map", "Unknown network or invalid map response")
+    except Exception:
+        connection.send_error(msg["id"], "scan_failed", "Network map request failed")
+    else:
+        connection.send_result(msg["id"], result)
+
+
 async def collect_multiprovider_samples(hass, manager):
     """Use only distinct, non-retained recent MQTT samples and ZHA battery states."""
     from homeassistant.helpers import entity_registry as er
@@ -590,6 +626,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         websocket_api.async_register_command(hass, websocket_anomalies)
         websocket_api.async_register_command(hass, websocket_multiprovider_anomalies)
         websocket_api.async_register_command(hass, websocket_z2m_history)
+        websocket_api.async_register_command(hass, websocket_z2m_topology)
+        websocket_api.async_register_command(hass, websocket_z2m_topology_scan)
         websocket_api.async_register_command(hass, websocket_scan_configure)
         websocket_api.async_register_command(hass, websocket_configure_reporting)
         websocket_api.async_register_command(hass, websocket_read_reporting)
