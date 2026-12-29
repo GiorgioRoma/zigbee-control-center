@@ -117,13 +117,17 @@ class ZCCPanel extends LitElement {
       try {
         let providers;
         try { providers=await boundedRead(this._hass.callWS({type:'zigbee_control_center/providers'})); } catch (_) { /* Older backend: retain ZHA behavior. */ }
+        if(Array.isArray(providers?.zigbee2mqtt?.networks)&&this.isConnected){
+          this._z2mInventory=providers.zigbee2mqtt.networks;
+          this._z2mInventoryError=providers.zigbee2mqtt.startup_error||'';
+        }
         if (typeof providers?.zha?.configured==='boolean') {
           const wasAbsent=this._zhaAbsent;
           this._zhaAbsent=!providers.zha.configured;
           if(this._zhaAbsent) {
             this._zhaDevices=[]; this._loadError='';
-            if(!wasAbsent || !['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history','z2m-mesh'].includes(this.section)) this.section='z2m';
-            if(this.section==='z2m'&&!document.hidden)await this.z2mRefreshInventory();
+            if(!wasAbsent || !['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history','z2m-mesh'].includes(this.section)) this.section='multiprovider';
+            if(!document.hidden)await this.z2mRefreshInventory();
             return;
           }
         }
@@ -568,6 +572,7 @@ class ZCCPanel extends LitElement {
       const result=await this._hass.callWS({type:'zigbee_control_center/z2m/networks/get'});
       this._z2mDraft=result.networks.map(n=>({...n}));
       this._z2mStatus=result.status;
+      if(Array.isArray(result.status))this._z2mInventory=result.status;
       this._z2mError=result.startup_error||'';
     } catch (_) { this._z2mError=this.tr('Operazione non confermata. Ricaricare la configurazione.','Operation not confirmed. Reload configuration.'); }
     finally { this._z2mBusy=false; this.requestUpdate(); }
