@@ -82,6 +82,7 @@ try{
    assert.ok(await page.getByText(label,{exact:true}).count(), 'Missing Z2M label: '+label);
  }
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Z2M horizontal overflow');
+ if(w===390){const tables=await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelectorAll('.z-responsive-table')).map(el=>({overflow:el.scrollWidth>el.clientWidth+2,card:getComputedStyle(el.querySelector('tbody tr')||el).display==='grid'})),tag);assert.ok(tables.length>0,'Z2M responsive table missing');assert.ok(tables.every(t=>!t.overflow&&t.card),'Z2M mobile cards must fit without internal horizontal scrolling');}
  // Verify filters with a second network and distinct device identity.
  await page.evaluate(async tag=>{
    const p=document.querySelector(tag);
@@ -164,6 +165,7 @@ try{
  assert.ok(await page.getByText('ZHA · default',{exact:true}).count());
  assert.ok(await page.getByText('Zigbee2MQTT · demo',{exact:true}).count());
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Unified inventory horizontal overflow');
+ if(w===390){const tables=await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelectorAll('.z-responsive-table')).map(el=>({overflow:el.scrollWidth>el.clientWidth+2,card:getComputedStyle(el.querySelector('tbody tr')||el).display==='grid'})),tag);assert.ok(tables.length>0,'Unified inventory responsive table missing');assert.ok(tables.every(t=>!t.overflow&&t.card),'Unified inventory mobile cards must fit without internal horizontal scrolling');}
  // Global filters must combine across providers, not collapse network identities.
  const providerFilter=page.getByLabel('Inventory provider',{exact:true});
  const networkFilter=page.getByLabel('Inventory network',{exact:true});
@@ -244,6 +246,7 @@ try{
  await batteryProvider.selectOption('');
  assert.equal(await page.getByLabel('Battery network',{exact:true}).inputValue(),'');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+2),false,'Multiprovider batteries horizontal overflow');
+ if(w===390){const tables=await page.evaluate(tag=>Array.from(document.querySelector(tag).shadowRoot.querySelectorAll('.z-responsive-table')).map(el=>({overflow:el.scrollWidth>el.clientWidth+2,card:getComputedStyle(el.querySelector('tbody tr')||el).display==='grid'})),tag);assert.ok(tables.length>0,'Multiprovider batteries responsive table missing');assert.ok(tables.every(t=>!t.overflow&&t.card),'Multiprovider batteries mobile cards must fit without internal horizontal scrolling');}
  await page.screenshot({path:resolve(output,'multi-battery-'+w+(dark?'-dark':'-light')+'.png'),fullPage:true});
  await page.evaluate(async tag=>{const p=document.querySelector(tag);p.navigate('multi-anomalies');await p.updateComplete;},tag);
  await page.getByRole('heading',{name:'Multiprovider anomaly history',exact:true}).waitFor();
