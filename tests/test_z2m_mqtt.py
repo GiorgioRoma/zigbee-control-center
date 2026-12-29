@@ -1,5 +1,7 @@
 """Exercise MQTT subscription lifecycle without a broker."""
 import importlib.util
+import asyncio
+import json
 import sys
 import types
 import unittest
@@ -102,3 +104,60 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
         for topic in ("", "a/#", "a/+", "/a", "a/"):
             with self.assertRaises(ValueError):
                 self.cls(object(), "network", topic)
+
+    async def test_correlated_map_and_cooldown(self):
+        cleanup = Mock()
+        self.subscribe.side_effect = [*self.unsubscribe, cleanup]
+        await self.adapter.start()
+        async def publish(*args, **kwargs):
+            callback = self.subscribe.call_args.args[2]
+            transaction = json.loads(args[2])["transaction"]
+            payload = {"transaction": transaction, "status": "ok",
+                       "data": {"type": "raw", "value": {"nodes": [], "links": []}}}
+            await callback(types.SimpleNamespace(payload=json.dumps(payload), retain=True))
+            self.assertFalse(self.adapter._map_future.done())
+            await callback(types.SimpleNamespace(payload=json.dumps({**payload, "transaction": "other"}), retain=False))
+            self.assertFalse(self.adapter._map_future.done())
+            with self.assertRaises(RuntimeError):
+                await self.adapter.request_topology()
+            await callback(types.SimpleNamespace(payload=json.dumps(payload), retain=False))
+        mqtt = sys.modules["homeassistant.components"].mqtt
+        mqtt.async_publish = AsyncMock(side_effect=publish)
+        result = await self.adapter.request_topology()
+        self.assertEqual(result["network_id"], "network")
+        self.assertFalse(self.adapter.topology_snapshot()["busy"])
+        cleanup.assert_called_once()
+        with self.assertRaises(RuntimeError):
+            await self.adapter.request_topology()
+        mqtt.async_publish.assert_awaited_once()
+        self.adapter.close()
+
+    async def test_close_cancels_map(self):
+        cleanup = Mock()
+        self.subscribe.side_effect = [*self.unsubscribe, cleanup]
+        await self.adapter.start()
+        published = asyncio.Event()
+        async def publish(*args, **kwargs):
+            published.set()
+        sys.modules["homeassistant.components"].mqtt.async_publish = AsyncMock(side_effect=publish)
+        task = asyncio.create_task(self.adapter.request_topology())
+        await asyncio.wait_for(published.wait(), 1)
+        self.adapter.close()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        cleanup.assert_called_once()
+        self.assertFalse(self.adapter.topology_snapshot()["busy"])
+
+    async def test_map_timeout(self):
+        cleanup = Mock()
+        self.subscribe.side_effect = [*self.unsubscribe, cleanup]
+        await self.adapter.start()
+        sys.modules["homeassistant.components"].mqtt.async_publish = AsyncMock()
+        original_timeout = asyncio.timeout
+        with patch("asyncio.timeout", side_effect=lambda _: original_timeout(0.01)):
+            with self.assertRaises(TimeoutError):
+                await self.adapter.request_topology()
+        cleanup.assert_called_once()
+        self.assertFalse(self.adapter.topology_snapshot()["busy"])
+        self.assertIsNone(self.adapter.topology_snapshot()["map"])
+        self.adapter.close()
