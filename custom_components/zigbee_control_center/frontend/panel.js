@@ -122,7 +122,7 @@ class ZCCPanel extends LitElement {
           this._zhaAbsent=!providers.zha.configured;
           if(this._zhaAbsent) {
             this._zhaDevices=[]; this._loadError='';
-            if(!wasAbsent || !['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies'].includes(this.section)) this.section='z2m';
+            if(!wasAbsent || !['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history'].includes(this.section)) this.section='z2m';
             if(this.section==='z2m'&&!document.hidden)await this.z2mRefreshInventory();
             return;
           }
@@ -603,6 +603,45 @@ class ZCCPanel extends LitElement {
     this.navigate('unified');this.requestUpdate();
   }
 
+  async loadZ2mHistory() {
+    if(!this.admin||this._z2mHistoryBusy)return;
+    this._z2mHistoryBusy=true;this.requestUpdate();
+    try{
+      const data=await boundedRead(this._hass.callWS({type:'zigbee_control_center/z2m/history'}));
+      if(!Array.isArray(data.rows))throw Error('Invalid history');
+      this._z2mHistory=data.rows;this._z2mHistoryError=false;
+    }catch{this._z2mHistoryError=true;}
+    finally{this._z2mHistoryBusy=false;this.requestUpdate();}
+  }
+
+  z2mHistoryView() {
+    const rows=this._z2mHistory||[];
+    const keys=[...new Set(rows.map(r=>JSON.stringify([r.network_id,r.device_id])))];
+    const selected=keys.includes(this._z2mHistoryDevice)?this._z2mHistoryDevice:keys[0];
+    const samples=rows.filter(r=>JSON.stringify([r.network_id,r.device_id])===selected);
+    const chart=(field,max,label)=>{
+      const points=samples.filter(r=>r.field===field).sort((a,b)=>a.time-b.time);
+      const first=points[0]?.time||0,last=points.at(-1)?.time||first;
+      return html`<h3>${label}</h3>${points.length?html`
+        <svg viewBox="0 0 320 120" style="width:100%;max-height:200px" role="img" aria-label=${label}>
+          <path d="M25 5 V100 H315" stroke="currentColor" fill="none" opacity=".5"></path>
+          <text x="0" y="12" font-size="9" fill="currentColor">${max}</text><text x="8" y="100" font-size="9" fill="currentColor">0</text>
+          <polyline fill="none" stroke="var(--primary-color)" stroke-width="2" points=${points.map(p=>[25+290*(p.time-first)/Math.max(1,last-first),100-95*p.value/max].join(',')).join(' ')}></polyline>
+          ${points.length===1?html`<circle cx="25" cy=${100-95*points[0].value/max} r="3" fill="var(--primary-color)"></circle>`:nothing}
+        </svg><small>${new Date(first*1000).toLocaleString()} — ${new Date(last*1000).toLocaleString()} · ${points.length} ${this.tr('campioni','samples')}</small>
+      `:html`<p>${this.tr('Nessun campione','No samples')}</p>`}`;
+    };
+    return html`<cc-ha-card class="cc-card"><h2>${this.tr('Storico telemetria Zigbee2MQTT','Zigbee2MQTT telemetry history')}</h2>
+      <cc-ha-action ?disabled=${this._z2mHistoryBusy} @click=${()=>this.loadZ2mHistory()}>${this.tr('Aggiorna storico','Refresh history')}</cc-ha-action>
+      ${this._z2mHistoryError?html`<p role="alert">${this.tr('Storico non disponibile','History unavailable')}</p>`:nothing}
+      ${!this._z2mHistory?html`<p>${this.tr('Storico non ancora acquisito','History not yet loaded')}</p>`:nothing}
+      <label>${this.tr('Rete e dispositivo','Network and device')} <select aria-label=${this.tr('Rete e dispositivo','Network and device')} .value=${selected||''} @change=${ev=>{this._z2mHistoryDevice=ev.target.value;this.requestUpdate();}}>${keys.map(k=>html`<option value=${k} ?selected=${k===selected}>${JSON.parse(k).join(' · ')}</option>`)}</select></label>
+      ${chart('battery',100,this.tr('Batteria (%)','Battery (%)'))}
+      ${chart('link_quality',255,'LQI')}
+      <p class="cc-caption">${this.tr('Campioni MQTT acquisiti, non misure continue.','Collected MQTT samples, not continuous measurements.')}</p>
+    </cc-ha-card>`;
+  }
+
   async loadMultiAnomalies(notify) {
     if(!this.admin||this._multiAnomalyBusy)return;
     this._multiAnomalyBusy=true;this.requestUpdate();
@@ -852,7 +891,7 @@ class ZCCPanel extends LitElement {
     if (this.section === 'battery') rows.sort((a, b) => (a.battery ?? 101) - (b.battery ?? 101));
     const options = (values, selected) => fragments(values.map(([key, label]) => html`<option value="${e(key)}" ?selected=${Boolean(selected === key)}>${e(label)}</option>`));
     const disabled = !this.admin || this._busy;
-    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['multi-anomalies', this.tr('Storico anomalie','Anomaly history')], ['multi-battery', this.tr('Batterie multiprovider','Multiprovider batteries')], ['multiprovider', this.tr('Riepilogo multiprovider','Multiprovider summary')], ['unified', this.tr('Inventario unificato','Unified inventory')], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies'].includes(id));
+    const tabs = [['overview', this.tr('Panoramica','Overview')], ['devices', this.tr('Dispositivi','Devices')], ['mesh', this.tr('Rete Zigbee','Zigbee network')], ['battery', this.tr('Batterie','Batteries')], ['history', this.tr('Storico','History')], ['configuration', 'Configurazioni dispositivi'], ['z2m-history', this.tr('Storico MQTT','MQTT history')], ['multi-anomalies', this.tr('Storico anomalie','Anomaly history')], ['multi-battery', this.tr('Batterie multiprovider','Multiprovider batteries')], ['multiprovider', this.tr('Riepilogo multiprovider','Multiprovider summary')], ['unified', this.tr('Inventario unificato','Unified inventory')], ['z2m', 'Zigbee2MQTT'], ['settings', this.tr('Impostazioni','Settings')]].filter(([id])=>!this._zhaAbsent||['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history'].includes(id));
     let body = '';
 
     if (this.section === 'overview') {
@@ -876,6 +915,7 @@ class ZCCPanel extends LitElement {
     }
     if (this.section === 'configuration') body = this.configurationOverview(data);
     if (this.section === 'z2m') body = this.z2mInventoryView();
+    if (this.section === 'z2m-history') body = this.z2mHistoryView();
     if (this.section === 'multi-anomalies') body = this.multiAnomalyView();
     if (this.section === 'multi-battery') body = this.multiBatteryView(data);
     if (this.section === 'multiprovider') body = this.multiproviderView(data);
@@ -916,7 +956,7 @@ ${this._loadError ? html`${statusNotice(`Errore ZHA: ${e(this._loadError)}`,"err
     return html`<cc-table-v320 id="litInventory" .columns=${columns} .rows=${items} .totalCount=${totalCount??items.length} .sort=${key} .descending=${desc} .active=${this.selected} @cc-sort=${ev => { const k = ev.detail.key; this.tableDesc = this.tableSort === k ? !this.tableDesc : false; this.tableSort = k; }} @cc-open=${ev => { this.selected = ev.detail.id; this.detailTab = 'general'; }}></cc-table-v320>`;
   }
 
-  navigate(id) { if(this._zhaAbsent&&!['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies'].includes(id))return; this.section = id; if(id==='multi-anomalies')this.loadMultiAnomalies(); if(['z2m','unified','multiprovider','multi-battery'].includes(id)&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
+  navigate(id) { if(this._zhaAbsent&&!['multiprovider','unified','z2m','settings','multi-battery','multi-anomalies','z2m-history'].includes(id))return; this.section = id; if(id==='multi-anomalies')this.loadMultiAnomalies(); if(id==='z2m-history')this.loadZ2mHistory(); if(['z2m','unified','multiprovider','multi-battery'].includes(id)&&!document.hidden)this.z2mRefreshInventory(); if(id==='configuration'||id==='diagnostics')this.loadConfigurationHistory();if(id==='diagnostics')this.loadAnomalies(); this.filter = ''; this.search = ''; this.roleFilter = ''; this.area = ''; this.selected = ''; }
   go(id) { if (!id) return; this.navigate('devices'); this.selected = id; this.detailTab = 'general'; }
   applyFilter(f) { this.navigate('devices'); this.roleFilter = f === 'router' ? 'Router' : ''; this.filter = ['all', 'router'].includes(f) ? '' : f; }
   async removeDevice(d) {
