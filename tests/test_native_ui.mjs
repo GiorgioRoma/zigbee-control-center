@@ -37,7 +37,7 @@ console.log('PASS: ZCL clusters use explicit expandable details and separated re
 
 
 const inventorySource=readFileSync(new URL('zcc-inventory.js',frontendDir),'utf8');
-const {unifiedInventory,summarizeUnifiedInventory}=await import('data:text/javascript;base64,'+Buffer.from(inventorySource).toString('base64'));
+const {unifiedInventory,summarizeUnifiedInventory,unifiedAnomalies}=await import('data:text/javascript;base64,'+Buffer.from(inventorySource).toString('base64'));
 const ieee='0x0011223344556677';
 const zha=[{id:ieee,name:'ZHA sensor',battery:0,lqi:255,status:'partial'}];
 const mqtt=[{network_id:'home',devices:[{device_id:ieee,name:'MQTT sensor',battery:100,link_quality:0,availability:'online',telemetry_freshness:{battery:{status:'retained'}}}]},{network_id:'garage',devices:[{device_id:ieee,name:'Garage sensor',battery:101,link_quality:-1,availability:'invalid'}]}];
@@ -91,3 +91,18 @@ assert.equal(JSON.stringify(boundary),before);
 assert.equal(summarizeUnifiedInventory(null).total.total,0);
 assert.deepEqual(summarizeUnifiedInventory([]).networks,[]);
 console.log('PASS: multiprovider summary, thresholds, unknown values and network isolation');
+
+const observations=unifiedAnomalies(rows);
+assert.deepEqual(observations.map(a=>a.kind),['low_battery','low_lqi']);
+assert.equal(observations[0].value,0);
+assert.equal(observations[1].value,0);
+const anomalyRows=boundary.map((d,i)=>({...d,key:String(i)}));
+const anomalyBefore=JSON.stringify(anomalyRows);
+const detected=unifiedAnomalies(anomalyRows);
+assert.deepEqual(detected.map(a=>a.kind),['low_battery','low_lqi','reported_offline','stale_battery']);
+assert.equal(detected[1].freshness,'retained');
+assert.equal(detected[2].freshness,'recent');
+assert.equal(new Set(detected.map(a=>a.key)).size,detected.length);
+assert.equal(JSON.stringify(anomalyRows),anomalyBefore);
+assert.deepEqual(unifiedAnomalies(null),[]);
+console.log('PASS: anomaly thresholds, zero values, freshness and unknown values');
