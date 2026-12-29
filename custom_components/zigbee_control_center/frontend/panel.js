@@ -4,7 +4,7 @@ import {supportReport,downloadReport} from './cc-support.js';
 import './cc-lit-advanced.js';
 import { LitElement, html, nothing, unsafeCSS } from './cc-lit-runtime.js';
 import { uiCss, displayText as e, menuMarkup, toggleMenu, metric, UI_VERSION, fragments ,searchField,nativeSurfaceCss,syncDetailDialog,detailClosed,finalResponsiveCss,ux3Css,mobile4Css,mobileNavCss,mobileFilterCss,mobileDetailCss,haTheme4Css,detail41Css,inventory41Css,polish41Css,polish42Css,areaDisplay,technicalLabel,durationDisplay,deviceIcon,registeredDeviceEntities,diagnosticTable,confirmPrompt,finishPrompt,promptMarkup,loadingIndicator,statusNotice,detailHeader,intervalPrompt,VisiblePoll,boundedRead} from './cc-ui.js';
-import { inventory, unifiedInventory, summarizeUnifiedInventory, samples, statusLabel, roleLabel, fmt } from './zcc-inventory.js';
+import { inventory, unifiedInventory, summarizeUnifiedInventory, unifiedAnomalies, samples, statusLabel, roleLabel, fmt } from './zcc-inventory.js';
 import { fetchZhaSnapshot, requestTopologyScan, topologySignature, ZHA_API_COMPATIBILITY, fetchDeviceClusters, fetchClusterAttributes, readClusterAttribute, reconfigureZhaDevice } from './zha-adapter.js';
 
 const HISTORY_GET = 'zigbee_control_center/history/get';
@@ -636,7 +636,14 @@ class ZCCPanel extends LitElement {
   }
 
   multiproviderView(data) {
-    const summary=summarizeUnifiedInventory(unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory));
+    const rows=unifiedInventory(this._zhaAbsent?[]:data.devices,this._z2mInventory);
+    const summary=summarizeUnifiedInventory(rows);
+    const anomalies=unifiedAnomalies(rows);
+    const anomalyLabels={low_battery:this.tr('Batteria scarica riportata','Reported low battery'),low_lqi:this.tr('LQI basso riportato','Reported low LQI'),reported_offline:this.tr('Offline riportato','Reported offline'),stale_battery:this.tr('Batteria: dato obsoleto','Battery: stale data'),stale_link_quality:this.tr('LQI: dato obsoleto','LQI: stale data'),stale_availability:this.tr('Disponibilità: dato obsoleto','Availability: stale data')};
+    const freshnessLabels={recent:this.tr('Recente','Recent'),stale:this.tr('Obsoleto','Stale'),retained:'MQTT retained',unknown:this.tr('Sconosciuto','Unknown'),unclassified:this.tr('Non classificato','Unclassified')};
+    const observations=(items)=>html`<p>${this.tr('Osservazioni','Observations')}: ${items.length}</p>
+      <div class="z-alerts">${items.map(a=>html`<div><strong>${a.name}</strong> · ${anomalyLabels[a.kind]} ${a.value===null?'':a.kind==='low_battery'?a.value+'%':a.kind==='low_lqi'?a.value:''}
+      <small> · ${a.provider} · ${a.network_id} · ${freshnessLabels[a.freshness]||freshnessLabels.unknown}</small></div>`)}</div>`;
     const t=summary.total;
     const availabilityGroups=[['online',this.tr('Online riportati','Reported online'),'var(--cc-success)'],['offline',this.tr('Offline riportati','Reported offline'),'var(--cc-error)'],['partial',this.tr('Parziali','Partial'),'var(--cc-warning)'],['unknown',this.tr('Sconosciuti','Unknown'),'var(--cc-muted)']];
     const distribution=(d,provider='',network='')=>html`
@@ -668,10 +675,13 @@ class ZCCPanel extends LitElement {
       <h3>${this.tr('Telemetria MQTT','MQTT telemetry')}</h3>
       <p>${this.tr('Dispositivi con dati obsoleti','Devices with stale data')}: ${t.mqtt_stale_devices} · Retained: ${t.mqtt_retained_devices} · ${this.tr('Sconosciuti','Unknown')}: ${t.mqtt_unknown_devices}</p>
       <p class="cc-caption">${this.tr('Le categorie possono sovrapporsi.','Categories may overlap.')}</p>
+      <h3>${this.tr('Osservazioni multiprovider','Multiprovider observations')}</h3>
+      <p class="cc-caption">${this.tr('Segnalazioni istantanee, non guasti confermati o notifiche.','Snapshot observations, not confirmed faults or notifications.')}</p>
+      ${observations(anomalies)}
       <h3>Provider</h3>
       <div class="z-alerts">${Object.entries(summary.providers).map(([provider,d])=>html`<cc-ha-card class="cc-card"><strong>${provider==='zha'?'ZHA':'Zigbee2MQTT'}</strong>${stats(d)}${distribution(d,provider)}<cc-ha-action @click=${()=>this.openUnifiedInventory(provider)}>${this.tr('Apri dispositivi provider','Open provider devices')}</cc-ha-action></cc-ha-card>`)}</div>
       <h3>${this.tr('Reti con dispositivi','Networks with devices')}</h3>
-      <div class="z-alerts">${summary.networks.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</strong>${stats(d)}${distribution(d,d.provider,d.network_id)}<cc-ha-action @click=${()=>this.openUnifiedInventory(d.provider,d.network_id)}>${this.tr('Apri dispositivi rete','Open network devices')}</cc-ha-action></cc-ha-card>`)}</div>
+      <div class="z-alerts">${summary.networks.map(d=>html`<cc-ha-card class="cc-card"><strong>${d.provider==='zha'?'ZHA':'Zigbee2MQTT'} · ${d.network_id}</strong>${stats(d)}${distribution(d,d.provider,d.network_id)}${observations(anomalies.filter(a=>a.provider===d.provider&&a.network_id===d.network_id))}<cc-ha-action @click=${()=>this.openUnifiedInventory(d.provider,d.network_id)}>${this.tr('Apri dispositivi rete','Open network devices')}</cc-ha-action></cc-ha-card>`)}</div>
     </cc-ha-card>`;
   }
 
